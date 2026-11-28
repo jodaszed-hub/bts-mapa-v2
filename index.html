@@ -7,7 +7,7 @@
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/main.css?v=11">
+    <link rel="stylesheet" href="css/main.css?v=12">
     <link rel="stylesheet" href="css/map-previews.css">
     <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
 </head>
@@ -46,6 +46,7 @@
                 <button type="button" id="h5-close" aria-label="Zavřít panel antény H5">Zavřít</button>
             </div>
             <span class="h5-sites"></span>
+            <time id="h5-updated" hidden></time>
             <details id="h5-carriers" hidden>
                 <summary>Frekvence hlášené H5</summary>
                 <ul></ul>
@@ -81,11 +82,14 @@
             </div>
             <button type="button" id="h5-refresh" hidden>Načíst znovu</button>
             <a id="h5-setup" href="/h5/setup" hidden>Nastavit přihlášení</a>
-            <a id="h5-reader" href="http://127.0.0.1:8764/?h5=1" hidden>Otevřít čtečku spuštěnou na tomto Linux PC</a>
-            <form id="h5-address" hidden>
-                <label>Adresa antény <input name="address" inputmode="decimal" value="192.168.0.1" autocomplete="off" spellcheck="false" required></label>
-                <button type="submit">Připojit</button>
-            </form>
+            <details id="h5-more" hidden>
+                <summary>Další možnosti připojení</summary>
+                <form id="h5-address" hidden>
+                    <label>Adresa antény <input name="address" inputmode="decimal" value="192.168.0.1" autocomplete="off" spellcheck="false" required></label>
+                    <button type="submit">Připojit</button>
+                </form>
+                <a id="h5-reader" href="http://127.0.0.1:8764/?h5=1" hidden>Otevřít čtečku spuštěnou na tomto Linux PC</a>
+            </details>
             <form id="h5-login" method="post" hidden>
                 <p>Správce hesel může údaje doplnit. Potvrďte heslo k anténě na této síti.</p>
                 <label>Uživatelské jméno <input name="username" value="superadmin" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required></label>
@@ -136,6 +140,7 @@
                 <div id="nearest-status" role="status"></div>
                 <ol id="nearest-list"></ol>
                 <div class="nearest-actions">
+                    <button type="button" id="nearest-aim" hidden>Zamířit na nejbližší BTS</button>
                     <button type="button" id="nearest-choose" hidden>Změnit místo</button>
                     <button type="button" id="nearest-gps">Použít moji polohu</button>
                 </div>
@@ -144,7 +149,9 @@
                 <div class="measure-heading"><strong>Vzdálenost a směr</strong><button type="button" id="measure-close" aria-label="Zavřít a zrušit měření">×</button></div>
                 <div id="measure-result" role="status"></div>
                 <div id="measure-target" hidden></div>
+                <div id="measure-serving" role="status" hidden></div>
                 <div id="measure-aim" hidden><span id="measure-arrow" aria-hidden="true">↑</span><span id="measure-turn"></span></div>
+                <div class="measure-actions" id="measure-serving-actions" hidden><button type="button" id="measure-serving-detail">Otevřít připojenou BTS a pásma</button></div>
                 <div class="measure-actions"><button type="button" id="measure-frame" hidden>Ukázat oba body</button><button type="button" id="measure-compass" hidden>Zamířit kompasem</button><button type="button" id="measure-gps">Použít GPS</button><button type="button" id="measure-from">Změnit začátek</button><button type="button" id="measure-to">Změnit cíl</button></div>
             </section>
             <section id="sector-note" class="sector-notice" aria-label="Schéma sektorů" hidden>
@@ -166,6 +173,6 @@
         </div>
     </footer>
 
-    <script type="module" src="js/map-logic.js?v=11"></script>
+    <script type="module" src="js/map-logic.js?v=12"></script>
 </body>
 </html>
