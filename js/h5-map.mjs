@@ -1,0 +1,382 @@
+import { cellIdentity, cellTechnology } from './bts-search.mjs';
+import { h5BandSummary, h5CarrierLabel } from './h5-bands.mjs';
+import { setupH5LockPanel } from './h5-lock-panel.mjs';
+
+function operatorKey(value) {
+    const name = String(value ?? '').normalize('NFKC').toLowerCase().replace(/[ ._-]/g, '');
+    if (['o2', 'o2cz', 'o2czechrepublic', '23002'].includes(name)) return 'o2';
+    if (['tmobile', 'tmobilecz', 'tmobileczechrepublic', '23001'].includes(name)) return 'tmobile';
+    return null;
+}
+
+function radioOperator(plmn, operator) {
+    if (!plmn || plmn === '-') return operatorKey(operator);
+    const network = operatorKey(plmn);
+    const reported = operatorKey(operator);
+    return reported && reported !== network ? null : network;
+}
+
+export function servingCells(snapshot) {
+    if (snapshot?.state !== 'connected') return [];
+    const cells = [];
+    for (const [radio, field, label] of [['lte', 'eci', 'LTE'], ['nr', 'nci', '5G']]) {
+        const data = snapshot[radio];
+        const raw = data?.[field];
+        if (!/^\d+$/.test(raw ?? '')) continue;
+        const number = BigInt(raw);
+        if (number >= (1n << (radio === 'lte' ? 28n : 36n))) continue;
+        cells.push({ radio, label, id: number.toString(), operator: radioOperator(data.plmn, snapshot.operator) });
+    }
+    if (/^(?:5G\s*)?SA$/i.test(snapshot.mode ?? '')) cells.reverse();
+    return cells;
+}
+
+export function exactServingSites(sites, cell) {
+    return sites.filter(site => site.cells.some(candidate =>
+        cellTechnology(candidate) === cell.radio && cellIdentity(candidate).dec === cell.id));
+}
+
+const messages = {
+    discovering: 'Hledám anténu…',
+    unavailable: 'Čekám na připojení antény.',
+    ambiguous: 'V síti je více antén H5.',
+    needs_credentials: 'Pro první načtení je potřeba přihlášení.',
+    auth_failed: 'Přihlášení k anténě se nezdařilo.',
+    disconnected: 'Anténa je dostupná. Čekám na připojení k mobilní síti.',
+    error: 'Stav antény se nepodařilo načíst.',
+};
+
+export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
+    const local = !!document.querySelector('meta[name="bts-h5-local"][content="1"]');
+    const admin = local && !!document.querySelector('meta[name="bts-h5-admin"][content="1"]');
+    document.getElementById('h5-settings').hidden = !admin;
+    const button = document.getElementById('h5-connect');
+    const refresh = document.getElementById('h5-refresh');
+    const panel = document.getElementById('h5-panel');
+    const status = panel.querySelector('[role=status]');
+    const actions = panel.querySelector('.h5-sites');
+    const carriers = document.getElementById('h5-carriers');
+    const setup = document.getElementById('h5-setup');
+    const reader = document.getElementById('h5-reader');
+    const form = document.getElementById('h5-login');
+    const submit = form.querySelector('button');
+    const addressForm = document.getElementById('h5-address');
+    let current = null;
+    let timer;
+    let lastView = '';
+    let lastCarrierList = '';
+
+    async function localBandLock(radio, payload) {
+        const route = '/api/h5/band-lock' + (payload ? '' : '?radio=' + encodeURIComponent(radio));
+        const response = await fetch(route, {
+            method: payload ? 'POST' : 'GET',
+            ...(payload && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
+            cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(45000)
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+            const code = data?.code || (response.status === 404 ? 'lock_old_reader' : 'network');
+            throw Object.assign(new Error('Band Lock'), { code });
+        }
+        return data;
+    }
+    const lockEditor = setupH5LockPanel({
+        read(session, radio) {
+            return local ? localBandLock(radio) : session.client.readBandLock(radio);
+        },
+        apply(session, snapshot, wanted) {
+            return local ? localBandLock(snapshot.radio, { radio: snapshot.radio, nonce: snapshot.nonce,
+                revision: snapshot.revision, ...wanted }) : session.client.applyBandLock(snapshot, wanted);
+        }
+    });
+
+    function updateCarriers(snapshot) {
+        const labels = snapshot?.state === 'connected'
+            ? (snapshot.carriers ?? []).map(carrier => h5CarrierLabel(carrier, snapshot)).filter(Boolean) : [];
+        const key = labels.join('\n');
+        if (key === lastCarrierList) return;
+        lastCarrierList = key;
+        carriers.hidden = !labels.length;
+        if (!labels.length) carriers.open = false;
+        carriers.querySelector('summary').textContent = `Frekvence hlášené H5 (${labels.length})`;
+        carriers.querySelector('ul').replaceChildren(...labels.map(label => {
+            const item = document.createElement('li');
+            item.textContent = label;
+            return item;
+        }));
+    }
+
+    function focusLogin() {
+        const { username, password } = form.elements;
+        (username.value.trim() ? password : username).focus({ preventScroll: true });
+    }
+
+    function display(message, links = [], { signIn = false, fallback = false, repeat = false } = {}) {
+        const view = JSON.stringify([message, links.map(link => [link.operator, link.radio, link.site.id]), signIn, fallback, repeat]);
+        if (lastView === view) return;
+        lastView = view;
+        if (status.textContent !== message) status.textContent = message;
+        refresh.hidden = !(repeat && !local);
+        setup.hidden = !(signIn && admin);
+        reader.hidden = !(fallback && !local);
+        addressForm.hidden = reader.hidden;
+        const wasSigningIn = !form.hidden;
+        const hadFormFocus = form.contains(document.activeElement);
+        form.hidden = !(signIn && !local);
+        if (!form.hidden && !wasSigningIn && (document.activeElement === panel || document.activeElement === button)) {
+            focusLogin();
+        } else if (form.hidden && hadFormFocus) {
+            panel.focus({ preventScroll: true });
+        }
+        actions.replaceChildren();
+        for (const { operator, label, site } of links) {
+            const select = document.createElement('button');
+            select.type = 'button';
+            select.textContent = `${label} · ${site.name}`;
+            select.title = 'Zobrazit připojený vysílač a parametry H5';
+            select.addEventListener('click', () => showSite(operator, site, true));
+            actions.append(select);
+        }
+    }
+
+    async function present(session, snapshot) {
+        updateCarriers(snapshot);
+        if (snapshot.state !== 'connected') {
+            lockEditor.connect(snapshot.state === 'disconnected' && (admin || !local) ? session : null, [], snapshot);
+            onServingChange(null, []);
+            const signIn = ['needs_credentials', 'auth_failed'].includes(snapshot.state);
+            let message = messages[snapshot.state] || messages.error;
+            if (signIn && local && !admin) message += ' Přihlášení nastavte na počítači s místní čtečkou.';
+            display(message, [], { signIn, repeat: !signIn });
+            session.focused = '';
+            session.target = null;
+            return;
+        }
+        const parts = ['Připojeno'];
+        if (snapshot.mode) parts.push(/^(?:SA|NSA)$/.test(snapshot.mode) ? '5G ' + snapshot.mode : snapshot.mode);
+        const bands = h5BandSummary(snapshot);
+        if (bands) parts.push('Pásma: ' + bands);
+        const cells = servingCells(snapshot);
+        const key = JSON.stringify(cells);
+        if (key !== session.resolved) {
+            lockEditor.connect(admin || !local ? session : null, [], snapshot);
+            if (session.resolved) onServingChange(null, []);
+            if (cells.some(cell => cell.operator)) display(parts.join(' · '), [], { repeat: true });
+            let matches;
+            try {
+                matches = await Promise.all(cells.map(async cell => {
+                    const sites = cell.operator ? exactServingSites(await getSites(cell.operator), cell) : [];
+                    return { ...cell, sites };
+                }));
+            } catch {
+                if (current !== session) return;
+                session.target = null;
+                session.focused = '';
+                onServingChange(snapshot, []);
+                display([...parts, 'Katalog BTS se nepodařilo načíst.'].join(' · '), [], { repeat: true });
+                return;
+            }
+            if (current !== session) return;
+            session.matches = matches;
+            session.resolved = key;
+        }
+        const links = session.matches.filter(match => match.sites.length === 1)
+            .map(match => ({ ...match, site: match.sites[0] }));
+        lockEditor.connect(admin || !local ? session : null, links, snapshot);
+        onServingChange(snapshot, links);
+        if (!cells.length) parts.push('H5 zatím nehlásí úplné ID buňky');
+        for (const match of session.matches) {
+            if (!match.operator) parts.push(`${match.label} · operátor mimo mapu`);
+            else if (!match.sites.length) parts.push(`${match.label} ${match.id} v mapě chybí`);
+            else if (match.sites.length > 1) parts.push(`${match.label} ${match.id} odpovídá více vysílačům`);
+        }
+        if (!cells.some(cell => cell.radio === 'nr') && /^\d+$/.test(snapshot.nr?.pci ?? '')) {
+            parts.push(`5G PCI ${snapshot.nr.pci} bez NCI`);
+        }
+        display(parts.join(' · '), links, { repeat: true });
+        session.target = links[0];
+        await focusFirst(session);
+    }
+
+    async function focusFirst(session) {
+        const target = session?.target;
+        if (!target) {
+            if (session) session.focused = '';
+            return;
+        }
+        const key = `${target.operator}:${target.site.id}`;
+        if (key !== session.focused && await showSite(target.operator, target.site, false)) session.focused = key;
+    }
+
+    async function update(session, signingIn = false) {
+        if (current !== session || session.busy) return;
+        session.busy = true;
+        clearTimeout(timer);
+        let poll = local;
+        try {
+            let snapshot;
+            if (local) {
+                const response = await fetch('/api/h5/status', {
+                    cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(20000)
+                });
+                if (!response.ok) throw new Error('H5');
+                snapshot = await response.json();
+            } else {
+                if (!session.client) {
+                    const { createDirectH5 } = await import('./h5-direct.mjs');
+                    if (current !== session) return;
+                    session.client = createDirectH5({ address: session.address });
+                }
+                if (!session.verified) {
+                    await session.client.probe();
+                    session.verified = true;
+                    if (current !== session) return;
+                }
+                if (signingIn) {
+                    const username = form.elements.username.value;
+                    const password = form.elements.password.value;
+                    form.elements.password.value = '';
+                    await session.client.login(username, password);
+                    if (current !== session) return;
+                    session.signedIn = true;
+                }
+                if (!session.signedIn) {
+                    display(`Přihlaste se k H5 na ${session.address}.`, [], { signIn: true });
+                    poll = false;
+                    return;
+                }
+                snapshot = await session.client.status();
+            }
+            if (current === session) await present(session, snapshot);
+        } catch (error) {
+            if (current !== session) return;
+            lockEditor.connect(null, [], null);
+            updateCarriers(null);
+            onServingChange(null, []);
+            session.target = null;
+            session.focused = '';
+            if (!local && ['auth_failed', 'needs_credentials'].includes(error.code)) {
+                session.client?.clear();
+                session.signedIn = false;
+                display(messages[error.code], [], { signIn: true });
+                poll = false;
+            } else if (!local && ['network', 'device'].includes(error.code)) {
+                session.client?.clear();
+                session.verified = false;
+                session.signedIn = false;
+                display('H5 není dostupná. Připojte se k její síti a povolte prohlížeči přístup k místní síti.', [], { fallback: true });
+                poll = false;
+            } else {
+                display(local ? 'Údaje H5 nebo data mapy se nepodařilo načíst. Zkusím to znovu.' :
+                    'Údaje H5 nebo data mapy se nepodařilo načíst.', [], { repeat: true });
+            }
+        } finally {
+            session.busy = false;
+            if (current === session) {
+                submit.disabled = false;
+                refresh.disabled = false;
+                session.poll = poll;
+                if (poll && !document.hidden) timer = setTimeout(() => update(session), 10000);
+            }
+        }
+    }
+
+    function clearSession() {
+        clearTimeout(timer);
+        const ended = current;
+        current = null;
+        lockEditor.connect(null, [], null);
+        updateCarriers(null);
+        onServingChange(null, []);
+        ended?.client?.clear();
+        form.elements.username.value = form.elements.username.defaultValue;
+        form.elements.password.value = '';
+    }
+    function sessionFor(address) {
+        return { address, poll: local, resolved: '', focused: '', matches: [] };
+    }
+    function close() {
+        clearSession();
+        panel.hidden = true;
+        button.setAttribute('aria-expanded', 'false');
+        button.focus({ preventScroll: true });
+    }
+    function start(address = '192.168.0.1', focus = true) {
+        current = sessionFor(address);
+        submit.disabled = false;
+        refresh.disabled = false;
+        panel.hidden = false;
+        button.setAttribute('aria-expanded', 'true');
+        if (focus) panel.focus({ preventScroll: true });
+        display(messages.discovering);
+        update(current);
+    }
+    function refreshPanel() {
+        if (!current) return start();
+        if (!form.hidden && !current.busy) {
+            focusLogin();
+            return;
+        }
+        panel.focus({ preventScroll: true });
+        if (current.busy) return;
+        refresh.disabled = true;
+        display(local || current.signedIn ? 'Načítám buňku H5…' : messages.discovering);
+        update(current);
+    }
+    function interrupted(message, offline = false) {
+        if (!current || (!current.busy && !current.signedIn && (!offline || !reader.hidden))) return;
+        const address = current.address;
+        clearSession();
+        current = sessionFor(address);
+        display(message, [], { fallback: true });
+    }
+    button.addEventListener('click', refreshPanel);
+    refresh.addEventListener('click', refreshPanel);
+    document.getElementById('h5-close').addEventListener('click', close);
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !current || event.defaultPrevented) return;
+        if (!panel.contains(event.target) && event.target.closest?.('input, textarea, [open]')) return;
+        event.preventDefault();
+        close();
+    });
+    addressForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const input = addressForm.elements.address;
+        const address = input.value.trim();
+        const session = current;
+        const { isPrivateH5Address } = await import('./h5-direct.mjs');
+        if (current !== session) return;
+        if (!isPrivateH5Address(address)) {
+            input.setCustomValidity('Zadejte soukromou IPv4 adresu antény, například 192.168.0.1.');
+            input.reportValidity();
+            return;
+        }
+        clearSession();
+        start(address);
+    });
+    addressForm.elements.address.addEventListener('input', () => addressForm.elements.address.setCustomValidity(''));
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!current || current.busy || form.hidden) return;
+        submit.disabled = true;
+        display('Přihlašuji k anténě H5…', [], { signIn: true });
+        update(current, true);
+    });
+    document.addEventListener('visibilitychange', () => {
+        clearTimeout(timer);
+        if (document.hidden && !local) interrupted('Čtení H5 bylo pozastaveno. Po návratu k anténě stiskněte H5.');
+        if (!document.hidden && current?.poll) update(current);
+    });
+    if (!local) {
+        window.addEventListener('offline', () => interrupted('Síť se odpojila. Připojte se k anténě a znovu stiskněte H5.', true));
+        navigator.connection?.addEventListener?.('change', () => interrupted('Připojení se změnilo. Pro nový odečet stiskněte H5.'));
+        window.addEventListener('pagehide', () => interrupted('Pro nový odečet stiskněte H5.', true));
+    }
+    document.dispatchEvent(new Event('bts-h5-ready'));
+    const early = button.dataset.earlyH5;
+    delete button.dataset.earlyH5;
+    if (early === 'open' || (!early && local && new URLSearchParams(location.search).get('h5') === '1')) {
+        start(undefined, early === 'open');
+    }
+    return { mapReady: () => focusFirst(current), mountBandLock: lockEditor.mount };
+}

@@ -1,0 +1,277 @@
+const radians = Math.PI / 180;
+const earthRadius = 6371000;
+const distanceFormat = new Intl.NumberFormat('cs-CZ', { maximumFractionDigits: 2 });
+
+export function haversineDistance(lng1, lat1, lng2, lat2) {
+    const halfLat = (lat2 - lat1) * radians / 2;
+    const halfLng = (lng2 - lng1) * radians / 2;
+    const h = Math.sin(halfLat) ** 2 + Math.cos(lat1 * radians) * Math.cos(lat2 * radians) * Math.sin(halfLng) ** 2;
+    return 2 * earthRadius * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h))));
+}
+
+export function direction(from, to) {
+    const [lng1, lat1] = from;
+    const [lng2, lat2] = to;
+    const distance = haversineDistance(lng1, lat1, lng2, lat2);
+    const delta = (lng2 - lng1) * radians;
+    const y = Math.sin(delta) * Math.cos(lat2 * radians);
+    const x = Math.cos(lat1 * radians) * Math.sin(lat2 * radians)
+        - Math.sin(lat1 * radians) * Math.cos(lat2 * radians) * Math.cos(delta);
+    const azimuth = Math.hypot(x, y) < 1e-14 ? null : (Math.atan2(y, x) / radians + 360) % 360;
+    return { distance, azimuth };
+}
+
+export function formatMeasurement(from, to) {
+    const { distance, azimuth } = direction(from, to);
+    const length = distance < 1000 ? `${Math.round(distance)} m` : `${distanceFormat.format(distance / 1000)} km`;
+    if (azimuth === null) return length + ' · směr nelze určit';
+    const compass = ['S', 'SV', 'V', 'JV', 'J', 'JZ', 'Z', 'SZ'][Math.round(azimuth / 45) % 8];
+    return `${length} · azimut ${Math.round(azimuth) % 360}° (${compass}) od zeměpisného severu`;
+}
+
+// Project the screen's top edge onto the horizontal plane of the Earth's
+// east/north/up frame (Device Orientation's intrinsic Z-X'-Y" rotations).
+export function compassHeading(event, screenAngle = 0) {
+    if (Number.isFinite(event.webkitCompassHeading) && event.webkitCompassHeading >= 0) {
+        if (Number.isFinite(event.webkitCompassAccuracy) &&
+            (event.webkitCompassAccuracy < 0 || event.webkitCompassAccuracy > 30)) return null;
+        return (event.webkitCompassHeading + screenAngle + 360) % 360;
+    }
+    if (!(event.absolute || event.type === 'deviceorientationabsolute') || !Number.isFinite(event.alpha)) return null;
+    const alpha = event.alpha * radians;
+    const beta = (event.beta ?? 0) * radians;
+    const gamma = (event.gamma ?? 0) * radians;
+    const screenX = Math.sin(screenAngle * radians);
+    const screenY = Math.cos(screenAngle * radians);
+    const x = screenX * Math.cos(gamma);
+    const y = screenX * Math.sin(beta) * Math.sin(gamma) + screenY * Math.cos(beta);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.hypot(x, y) < .15) return null;
+    return (Math.atan2(x, y) / radians - alpha / radians + 720) % 360;
+}
+
+export function turnGuidance(azimuth, heading) {
+    if (!Number.isFinite(azimuth) || !Number.isFinite(heading)) return '';
+    const delta = (azimuth - heading + 540) % 360 - 180;
+    if (Math.abs(delta) <= 5) return 'Telefon míří k cíli';
+    return `Otočte telefon ${delta > 0 ? 'doprava' : 'doleva'} o ${Math.round(Math.abs(delta))}°`;
+}
+
+export function setupMeasurement(map, { getPosition, requestGps, onStart }) {
+    const toggle = document.getElementById('measure-btn');
+    const panel = document.getElementById('measure-panel');
+    const text = document.getElementById('measure-result');
+    const target = document.getElementById('measure-target');
+    const gps = document.getElementById('measure-gps');
+    const fromButton = document.getElementById('measure-from');
+    const toButton = document.getElementById('measure-to');
+    let state = null;
+    let a;
+    let b;
+    let heading = null;
+    let magnetic = false;
+    let compassOn = false;
+    let compassStartedFor = null;
+    let frameOnHeading = false;
+    let previewVisible = false;
+    const frameButton = document.getElementById('measure-frame');
+    const aim = document.getElementById('measure-aim');
+    const compass = document.getElementById('measure-compass');
+    const arrow = document.getElementById('measure-arrow');
+    const turn = document.getElementById('measure-turn');
+    const mapCompass = document.getElementById('compass-btn');
+
+    function updateAim() {
+        compass.hidden = !state?.from || !state?.to || !!state.picking;
+        frameButton.hidden = compass.hidden;
+        compass.textContent = compassOn ? 'Vypnout kompas' : 'Zamířit kompasem';
+        const bearing = compass.hidden ? null : direction(state.from, state.to).azimuth;
+        let message = compassOn && Number.isFinite(bearing) ? turnGuidance(bearing, heading) : '';
+        if (message && magnetic) message += ' · podle magnetického severu';
+        if (!message && compassOn && Number.isFinite(bearing)) message = 'Čekám na kompas. Držte telefon naplocho.';
+        if (turn.textContent !== message) turn.textContent = message;
+        arrow.hidden = !Number.isFinite(bearing) || !Number.isFinite(heading) || !compassOn;
+        if (!arrow.hidden) arrow.style.transform = `rotate(${Math.round(bearing - heading)}deg)`;
+        aim.hidden = !message;
+    }
+
+    function marker(existing, point, label) {
+        if (!point) {
+            existing?.remove();
+            return null;
+        }
+        if (existing) return existing.setLngLat(point);
+        const node = document.createElement('span');
+        node.className = 'measure-marker';
+        node.textContent = label;
+        return new maplibregl.Marker({ element: node }).setLngLat(point).addTo(map);
+    }
+    function lineCoordinates(from, to) {
+        // Draw the shorter path when a pair crosses the date line.
+        return [from, [from[0] + ((to[0] - from[0] + 540) % 360 - 180), to[1]]];
+    }
+    function frame(bearing = map.getBearing(), animate = true) {
+        if (!state?.from || !state.to) return;
+        const [start, end] = lineCoordinates(state.from, state.to);
+        const bounds = new maplibregl.LngLatBounds(start, start).extend(end);
+        const limits = map.getContainer().getBoundingClientRect();
+        const covered = Math.max(45, limits.bottom - panel.getBoundingClientRect().top + 18);
+        const bottom = Math.min(covered, Math.max(40, limits.height - 90));
+        map.fitBounds(bounds, { padding: { top: 50, right: 62, bottom, left: 24 }, maxZoom: 17, bearing, animate });
+    }
+    function drawLine(from, to) {
+        const source = map.getSource('measure-line');
+        const data = { type: 'FeatureCollection', features: [] };
+        if (from && to) data.features.push({ type: 'Feature', properties: {},
+            geometry: { type: 'LineString', coordinates: lineCoordinates(from, to) } });
+        if (source) source.setData(data);
+        else {
+            map.addSource('measure-line', { type: 'geojson', data });
+            map.addLayer({ id: 'measure-line', type: 'line', source: 'measure-line',
+                paint: { 'line-color': '#752d79', 'line-width': 3, 'line-dasharray': [2, 1.2] } });
+        }
+    }
+    function showTarget(preview = '') {
+        const name = state?.name ? 'B · ' + state.name : '';
+        target.textContent = [name, preview].filter(Boolean).join(' · ');
+        target.hidden = !target.textContent;
+    }
+    function render(fit = false) {
+        previewVisible = false;
+        panel.hidden = !state;
+        updateAim();
+        toggle.classList.toggle('active', !!state);
+        toggle.setAttribute('aria-pressed', String(!!state));
+        map.getContainer().classList.toggle('is-measuring', !!state?.picking);
+        a = marker(a, state?.from, 'A');
+        b = marker(b, state?.to, 'B');
+        showTarget();
+        if (!state) {
+            if (map.getSource('measure-line')) {
+                map.removeLayer('measure-line');
+                map.removeSource('measure-line');
+            }
+            return;
+        }
+        const { from, to, picking } = state;
+        drawLine(from, to);
+        if (picking === 'from') text.textContent = 'Klikněte na místo antény (bod A) nebo použijte GPS.';
+        else if (picking === 'to') text.textContent = 'Klikněte na cílový vysílač nebo na jiné místo v mapě (bod B).';
+        else text.textContent = formatMeasurement(from, to);
+        fromButton.hidden = picking === 'from';
+        toButton.hidden = picking === 'to' || !from;
+        if (fit && from && to) frame(heading ?? map.getBearing());
+    }
+
+    function start(site) {
+        onStart();
+        const pos = getPosition();
+        const from = state?.from ?? pos?.coords ?? null;
+        const to = site?.coords ?? null;
+        state = { from, to, name: site?.name ?? '', gps: state?.gps ?? pos?.gps ?? false,
+            picking: !from ? 'from' : to ? null : 'to' };
+        render(true);
+    }
+    function pick(point, name = '') {
+        if (!state?.picking) return false;
+        if (state.picking === 'from') {
+            state.from = point;
+            state.gps = false;
+            state.picking = state.to ? null : 'to';
+        } else {
+            state.to = point;
+            state.name = name;
+            state.picking = null;
+        }
+        render(true);
+        return true;
+    }
+    function fixGps(point) {
+        if (!state?.gps) return;
+        const first = !state.from || state.picking === 'from';
+        state.from = point;
+        if (state.picking === 'from') state.picking = state.to ? null : 'to';
+        render(first);
+    }
+    function clear() {
+        if (!state) return;
+        state = null;
+        frameOnHeading = false;
+        if (compassStartedFor && compassOn) mapCompass.click();
+        render();
+    }
+    toggle.addEventListener('click', () => state ? clear() : start());
+    document.getElementById('measure-close').addEventListener('click', clear);
+    fromButton.addEventListener('click', () => {
+        state.gps = false;
+        state.picking = 'from';
+        render();
+    });
+    toButton.addEventListener('click', () => { state.picking = 'to'; render(); });
+    gps.addEventListener('click', () => {
+        state.gps = true;
+        state.picking = 'from';
+        const position = getPosition();
+        if (position?.gps) fixGps(position.coords);
+        else {
+            render();
+            text.textContent = 'Zjišťuji polohu antény. Bod A můžete také vybrat kliknutím do mapy.';
+            if (!requestGps()) gpsError();
+        }
+    });
+    function gpsError() {
+        if (!state?.gps) return;
+        state.gps = false;
+        if (state.picking === 'from') {
+            render();
+            text.textContent = 'Polohu GPS se nepodařilo získat. Klikněte na místo antény (bod A).';
+        }
+    }
+    map.on('mousemove', ({ lngLat }) => {
+        if (!state?.picking) return;
+        const point = [lngLat.lng, lngLat.lat];
+        const from = state.picking === 'from' ? point : state.from;
+        const to = state.picking === 'to' ? point : state.to;
+        if (!from || !to) return;
+        drawLine(from, to);
+        showTarget('Náhled · ' + formatMeasurement(from, to));
+        previewVisible = true;
+    });
+    map.on('mouseout', () => {
+        if (previewVisible && state?.picking) {
+            drawLine(state.from, state.to);
+            showTarget();
+        }
+        previewVisible = false;
+    });
+    frameButton.addEventListener('click', () => frame(heading ?? map.getBearing(), false));
+    map.on('dragstart', () => { frameOnHeading = false; });
+    compass.addEventListener('click', () => {
+        compassStartedFor = compassOn ? null : state;
+        mapCompass.click();
+    });
+    mapCompass.addEventListener('click', event => {
+        if (event.isTrusted) compassStartedFor = null;
+    });
+    return { start, pick, fixGps, clear, gpsError,
+        setHeading(active, value, useMagnetic = false) {
+            if (active && !compassOn) frameOnHeading = true;
+            // A permission prompt can complete after the user leaves measurement.
+            if (active && !compassOn && compassStartedFor && compassStartedFor !== state) {
+                queueMicrotask(() => {
+                    if (compassOn && compassStartedFor && compassStartedFor !== state) mapCompass.click();
+                });
+            }
+            if (!active) compassStartedFor = null;
+            compassOn = active;
+            heading = value;
+            magnetic = useMagnetic;
+            if (state) {
+                updateAim();
+                if (frameOnHeading && state.from && state.to && !state.picking && Number.isFinite(heading)) {
+                    frameOnHeading = false;
+                    frame(heading, false);
+                }
+            }
+        },
+        get active() { return !!state; } };
+}
