@@ -264,7 +264,10 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                 session.client?.clear();
                 session.verified = false;
                 session.signedIn = false;
-                display('H5 není dostupná. Připojte se k její síti a povolte prohlížeči přístup k místní síti.', [], { fallback: true });
+                const message = error.code === 'device'
+                    ? `Zařízení na ${session.address} odpovědělo, ale mapě se nepodařilo ověřit GreenPacket H5. Zkontrolujte, zda stejnou adresu nepoužívá Wi-Fi router.`
+                    : `H5 není dostupná. Zkontrolujte, že na ${session.address} otevřete správu GreenPacket H5, a povolte mapě v prohlížeči přístup k místní síti.`;
+                display(message, [], { fallback: true, repeat: true });
                 poll = false;
             } else {
                 display(local ? 'Údaje H5 nebo data mapy se nepodařilo načíst. Zkusím to znovu.' :
@@ -303,6 +306,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     }
     function start(address = '192.168.0.1', focus = true) {
         current = sessionFor(address);
+        current.autoProbe = !local && !focus;
         submit.disabled = false;
         refresh.disabled = false;
         panel.hidden = false;
@@ -313,6 +317,13 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     }
     function refreshPanel() {
         if (!current) return start();
+        // Some browsers require a user gesture for the first LAN request.
+        if (current.autoProbe && current.busy && !current.verified) {
+            const address = current.address;
+            clearSession();
+            return start(address);
+        }
+        current.autoProbe = false;
         if (!form.hidden && !current.busy) {
             focusLogin();
             return;
@@ -375,7 +386,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     document.dispatchEvent(new Event('bts-h5-ready'));
     const early = button.dataset.earlyH5;
     delete button.dataset.earlyH5;
-    if (early === 'open' || (!early && local && new URLSearchParams(location.search).get('h5') === '1')) {
+    if (early === 'open' || (!early && new URLSearchParams(location.search).get('h5') === '1')) {
         start(undefined, early === 'open');
     }
     return { mapReady: () => focusFirst(current), mountBandLock: lockEditor.mount };
