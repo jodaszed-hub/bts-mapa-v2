@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="cs">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f8faf8">
+    <title>BTSmapa · Mapa vysílačů</title>
+    <script src="js/h5-start.js"></script>
+    <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
+    <link rel="stylesheet" href="css/main.css?v=11">
+    <link rel="stylesheet" href="css/map-previews.css">
+    <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
+</head>
+<body>
+    <header class="map-header">
+        <div class="toolbar">
+            <h1 class="brand" aria-label="BTSmapa">
+                <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="12" r="2" fill="currentColor"/><path d="m11 26 5-12 5 12M13 22h6M10.5 7a7 7 0 0 0 0 10M21.5 7a7 7 0 0 1 0 10M7 3.5a12 12 0 0 0 0 17M25 3.5a12 12 0 0 1 0 17"/></svg></span>
+                <span>BTS<span class="brand-light">mapa</span></span>
+            </h1>
+
+            <div id="search-container" role="search">
+                <div class="search-input-wrapper">
+                    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+                    <label class="visually-hidden" for="search-input">Hledat BTS nebo souřadnice</label>
+                    <input id="search-input" type="text" role="combobox" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" placeholder="Místo, ID BTS nebo souřadnice" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+                    <button type="button" id="search-clear" aria-label="Vymazat hledání" hidden>×</button>
+                </div>
+                <div id="search-results" role="listbox" aria-label="Výsledky hledání" hidden></div>
+                <p id="search-status" role="status" hidden></p>
+            </div>
+
+            <div class="network-select">
+                <button type="button" id="h5-connect" title="Načíst připojený vysílač z H5" aria-label="Načíst připojený vysílač z H5" aria-controls="h5-panel" aria-expanded="false">H5</button>
+                <span class="network-label" aria-hidden="true">Operátor</span>
+                <div id="operator-switcher" role="group" aria-label="Operátor">
+                    <button type="button" class="operator-btn active" data-operator="o2" aria-pressed="true">O2</button>
+                    <button type="button" class="operator-btn" data-operator="tmobile" aria-pressed="false">T-Mobile</button>
+                </div>
+            </div>
+        </div>
+        <section id="h5-panel" class="h5-panel" aria-labelledby="h5-title" tabindex="-1" hidden>
+            <div class="h5-heading">
+                <h2 id="h5-title">Anténa H5</h2>
+                <span role="status" aria-live="polite" aria-atomic="true">Hledám anténu…</span>
+                <button type="button" id="h5-close" aria-label="Zavřít panel antény H5">Zavřít</button>
+            </div>
+            <span class="h5-sites"></span>
+            <details id="h5-carriers" hidden>
+                <summary>Frekvence hlášené H5</summary>
+                <ul></ul>
+            </details>
+            <button type="button" id="h5-lock-open" aria-expanded="false" aria-controls="h5-lock-editor" hidden>Nastavit pásma H5</button>
+            <div id="h5-lock-home" hidden>
+                <section id="h5-lock-editor" class="h5-lock-editor" aria-labelledby="h5-lock-title" hidden>
+                    <div class="h5-lock-heading">
+                        <h3 id="h5-lock-title">Povolená pásma H5</h3>
+                        <select id="h5-lock-radio" aria-label="Technologie pro výběr pásem">
+                            <option value="lte">4G LTE</option>
+                            <option value="nr">5G NR</option>
+                        </select>
+                    </div>
+                    <p class="h5-lock-caption">Zaškrtnutím povolíte celé pásmo pro tuto H5. Výběr platí i po přechodu na jiný vysílač.</p>
+                    <p id="h5-lock-saved" hidden></p>
+                    <fieldset id="h5-lock-selection" hidden>
+                        <legend class="visually-hidden">Režim výběru pásem</legend>
+                        <div class="h5-lock-modes">
+                            <label><input type="radio" name="h5-band-mode" id="h5-lock-auto" value="auto"> Automaticky · všechna pásma dle firmwaru</label>
+                            <label><input type="radio" name="h5-band-mode" id="h5-lock-manual" value="manual"> Vlastní výběr</label>
+                        </div>
+                        <div class="h5-lock-offers" id="h5-lock-options" role="group" aria-label="Pásma dostupná na anténě"></div>
+                        <button type="button" id="h5-lock-all">Vybrat všechna nabízená pásma</button>
+                    </fieldset>
+                    <p id="h5-lock-status" role="status" aria-live="polite"></p>
+                    <div class="h5-lock-actions">
+                        <button type="button" id="h5-lock-apply" hidden>Použít změnu</button>
+                        <button type="button" id="h5-lock-cancel" hidden>Zpět</button>
+                        <button type="button" id="h5-lock-read">Načíst znovu</button>
+                    </div>
+                </section>
+            </div>
+            <button type="button" id="h5-refresh" hidden>Načíst znovu</button>
+            <a id="h5-setup" href="/h5/setup" hidden>Nastavit přihlášení</a>
+            <a id="h5-reader" href="http://127.0.0.1:8764/?h5=1" hidden>Otevřít čtečku spuštěnou na tomto Linux PC</a>
+            <form id="h5-address" hidden>
+                <label>Adresa antény <input name="address" inputmode="decimal" value="192.168.0.1" autocomplete="off" spellcheck="false" required></label>
+                <button type="submit">Připojit</button>
+            </form>
+            <form id="h5-login" method="post" hidden>
+                <p>Správce hesel může údaje doplnit. Potvrďte heslo k anténě na této síti.</p>
+                <label>Uživatelské jméno <input name="username" value="superadmin" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required></label>
+                <label>Heslo k této H5 <input name="password" type="password" autocomplete="current-password" required></label>
+                <button type="submit">Přihlásit a načíst</button>
+            </form>
+        </section>
+    </header>
+
+    <main class="map-stage" aria-label="Mapa vysílačů">
+        <div id="map"></div>
+        <details class="map-tools" id="map-tools">
+            <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/></svg>Nástroje mapy</summary>
+            <div class="tools-body">
+                <p id="tools-loading" role="status">Připravuji nástroje…</p>
+                <fieldset id="tools-controls" disabled aria-label="Ovládání mapy">
+                    <div class="map-actions tool-launchers" role="group" aria-label="Práce s vysílači">
+                        <button type="button" id="measure-btn" aria-pressed="false" aria-controls="measure-panel">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 16 13-13 5 5L8 21zM7 12l3 3m1-7 3 3m1-7 3 3"/></svg>
+                            <span><strong>Změřit vzdálenost a směr</strong><small>Mezi dvěma body nebo k vysílači</small></span>
+                        </button>
+                        <button type="button" id="nearest-btn" aria-pressed="false" aria-controls="nearest-panel">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="17" r="2"/><circle cx="17" cy="6" r="2"/><circle cx="19" cy="16" r="2"/><path d="m8 15 7-7m-7 9 9-1"/></svg>
+                            <span><strong>Tři nejbližší BTS</strong><small>Od bodu v mapě nebo od polohy GPS</small></span>
+                        </button>
+                    </div>
+                    <div class="tool-label" id="basemap-label">Mapový podklad</div>
+                    <div id="map-switcher" role="group" aria-labelledby="basemap-label">
+                        <button type="button" class="map-btn active" data-style="basic" aria-pressed="true">Přehledová</button>
+                        <button type="button" class="map-btn" data-style="topo" aria-pressed="false">Topografická</button>
+                        <button type="button" class="map-btn" data-style="aerial" aria-pressed="false">Letecká</button>
+                        <button type="button" class="map-btn" data-style="aerial-labels" aria-pressed="false">Letecká s názvy míst</button>
+                    </div>
+                    <div class="map-actions map-toggles" role="group" aria-label="Zobrazení mapy">
+                        <button type="button" id="sector-btn" aria-controls="sector-note" aria-pressed="false">Schéma sektorů</button>
+                        <button type="button" id="compass-btn" aria-pressed="false">Orientace kompasem <span id="compass-degree" aria-hidden="true"></span></button>
+                    </div>
+                    <a id="h5-settings" href="/h5/setup" hidden>Přihlášení H5</a>
+                </fieldset>
+            </div>
+        </details>
+        <div class="map-credits" aria-label="Zdroje mapy a vysílačů">
+            <span><a id="map-provider" href="https://geoportal.gov.cz/php/micka/record/basic/CZ-CUZK-WMTS-PM" target="_blank" rel="noopener">ČÚZK – on-line</a> · <a href="https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-sitovych-sluzeb-CUZK.aspx" target="_blank" rel="noopener">Podmínky</a> · <a href="https://creativecommons.org/licenses/by/4.0/deed.cs" target="_blank" rel="noopener">CC BY 4.0</a> · BTS: <a href="https://gsmweb.cz/" target="_blank" rel="noopener">GSMweb.cz</a></span>
+        </div>
+        <div class="map-notices">
+            <section class="nearest-panel" id="nearest-panel" aria-labelledby="nearest-heading" hidden>
+                <div class="nearest-heading"><strong id="nearest-heading">Tři nejbližší BTS</strong><button type="button" id="nearest-close" aria-label="Zavřít nejbližší BTS">×</button></div>
+                <div id="nearest-status" role="status"></div>
+                <ol id="nearest-list"></ol>
+                <div class="nearest-actions">
+                    <button type="button" id="nearest-choose" hidden>Změnit místo</button>
+                    <button type="button" id="nearest-gps">Použít moji polohu</button>
+                </div>
+            </section>
+            <section class="measure-panel" id="measure-panel" aria-label="Vzdálenost a směr od antény k cíli" hidden>
+                <div class="measure-heading"><strong>Vzdálenost a směr</strong><button type="button" id="measure-close" aria-label="Zavřít a zrušit měření">×</button></div>
+                <div id="measure-result" role="status"></div>
+                <div id="measure-target" hidden></div>
+                <div id="measure-aim" hidden><span id="measure-arrow" aria-hidden="true">↑</span><span id="measure-turn"></span></div>
+                <div class="measure-actions"><button type="button" id="measure-frame" hidden>Ukázat oba body</button><button type="button" id="measure-compass" hidden>Zamířit kompasem</button><button type="button" id="measure-gps">Použít GPS</button><button type="button" id="measure-from">Změnit začátek</button><button type="button" id="measure-to">Změnit cíl</button></div>
+            </section>
+            <section id="sector-note" class="sector-notice" aria-label="Schéma sektorů" hidden>
+                <span id="sector-message" role="status">Klikněte na vysílač v mapě.</span>
+                <button type="button" id="sector-detail" hidden>Detail vysílače</button>
+                <button type="button" id="sector-close" aria-label="Zavřít schéma sektorů">×</button>
+            </section>
+            <p id="position-status" role="status"></p>
+            <p id="basemap-status" role="status"></p>
+        </div>
+    </main>
+
+    <footer class="map-footer">
+        <p id="data-status" role="status">Načítám data BTS…</p>
+        <div class="center-readout">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg>
+            <span id="center-label">Střed mapy</span>
+            <span id="center-coordinates" aria-labelledby="center-label" dir="ltr">—</span>
+        </div>
+    </footer>
+
+    <script type="module" src="js/map-logic.js?v=11"></script>
+</body>
+</html>
