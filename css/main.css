@@ -137,6 +137,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 .measure-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .measure-heading button { min-width: 36px; min-height: 32px; background: transparent; font-size: 22px; }
 #measure-target { font-size: 12px; margin-top: 2px; color: var(--muted); }
+#measure-serving { margin-top: 4px; font-weight: 600; }
 #measure-arrow { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--tint); font-size: 18px; line-height: 1; }
 #measure-aim { display: flex; align-items: center; gap: 5px; color: var(--accent); font-weight: 650; margin-top: 3px; }
 .measure-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
@@ -166,7 +167,8 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 .nearest-origin { width: 15px; height: 15px; background: #24443c; }
 .nearest-rank { width: 21px; height: 21px; color: white; text-align: center; font: 700 12px/17px system-ui, sans-serif; }
 @media (max-width: 650px), (max-height: 480px) {
-    .map-stage:has(.modern-popup) :is(.nearest-panel,.sector-notice) { display: none; }
+    .map-stage:has(.modern-popup) :is(.nearest-panel,.sector-notice,.measure-panel) { display: none; }
+    .measure-panel { max-height: min(55cqh, 370px); overflow-y: auto; overscroll-behavior: contain; }
     .nearest-panel { max-height: min(40dvh, 300px); overflow-y: auto; overscroll-behavior: contain; }
 }
 .map-footer {
@@ -189,6 +191,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 .h5-sites { display: contents; }
 #h5-carriers { width: 100%; min-width: 0; }
 #h5-carriers summary { padding-block: 5px; cursor: pointer; font-weight: 600; }
+#h5-more summary { cursor: pointer; padding-block: 6px; }
 #h5-carriers ul { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 #h5-carriers li + li { margin-top: 4px; }
 .h5-sites button::before {
