@@ -413,7 +413,10 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     });
     if (!local) {
         window.addEventListener('offline', () => interrupted(wifiHint + ' Zařízení je teď offline.', true));
-        navigator.connection?.addEventListener?.('change', () => interrupted('Připojení se změnilo. Pro nový odečet stiskněte H5.'));
+        navigator.connection?.addEventListener?.('change', () => {
+            // Chrome can revise its connection estimate during the first, unauthenticated probe.
+            if (current?.verified) interrupted('Připojení se změnilo. ' + wifiHint);
+        });
         window.addEventListener('pagehide', () => interrupted('Pro nový odečet stiskněte H5.', true));
     }
     document.dispatchEvent(new Event('bts-h5-ready'));
