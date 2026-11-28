@@ -1,6 +1,6 @@
 // The Czech H5 exposes its customer dashboard over local HTTP. All requests stay
 // on the one private address selected by the user. Browser LAN policy still applies.
-import { createBandLockClient } from './h5-lock.mjs';
+import { createBandLockClient } from './h5-lock.mjs?v=12';
 
 function failure(code) {
     return Object.assign(new Error(code), { code });
@@ -118,13 +118,11 @@ export function h5Snapshot(lte, nr, internet) {
 export function createDirectH5({ address = '192.168.0.1' } = {}) {
     if (!isPrivateH5Address(address)) throw failure('device');
     const base = 'http://' + address;
-    let token = null;
-    let bandLock = null;
+    let session = null;
     let lifetime = new AbortController();
 
     function clear() {
-        token = null;
-        bandLock = null;
+        session = null;
         lifetime.abort();
         lifetime = new AbortController();
     }
@@ -175,14 +173,13 @@ export function createDirectH5({ address = '192.168.0.1' } = {}) {
         const { http, body } = await request('/web/v1/user/login', { payload: { username: username.trim(), password } });
         if (current !== lifetime) throw failure('network');
         if ([401, 403, 429].includes(http) || (http === 200 && Number(body.code) !== 200)) throw failure('auth_failed');
-        const session = body.data?.Authorization;
-        if (http !== 200 || typeof session !== 'string' || !session.trim() || !/^[\x20-\x7e]{1,8192}$/.test(session)) throw failure('device');
-        token = session;
+        const token = body.data?.Authorization;
+        if (http !== 200 || typeof token !== 'string' || !token.trim() || !/^[\x20-\x7e]{1,8192}$/.test(token)) throw failure('device');
+        const owner = { token, pending: Promise.resolve(), writing: false };
+        session = owner;
         if (body.data.userrole === 'admin') {
-            bandLock = createBandLockClient(async (path, payload) => {
-                if (current !== lifetime || token !== session) throw failure('needs_credentials');
-                const response = await request(path, { authorization: session, payload });
-                if (current !== lifetime || token !== session) throw failure('needs_credentials');
+            owner.bandLock = createBandLockClient(async (path, payload) => {
+                const response = await authenticated(owner, path, payload);
                 const code = Number(response.body.code);
                 if (response.http === 401 || code === 401) throw failure('needs_credentials');
                 if ([403, 404].includes(response.http) || [403, 404].includes(code)) throw failure('lock_unavailable');
@@ -192,10 +189,29 @@ export function createDirectH5({ address = '192.168.0.1' } = {}) {
         }
     }
 
-    async function read(path, session) {
-        const { http, body } = await request('/web/v1/dashboard/' + path, { authorization: session });
+    async function authenticated(owner, path, payload) {
+        if (owner !== session) throw failure('needs_credentials');
+        const response = await request(path, { authorization: owner.token, payload });
+        if (owner !== session) throw failure('needs_credentials');
+        return response;
+    }
+
+    // Keep dashboard reads out of the interval between a band write and its verified readback.
+    async function enqueue(operation) {
+        const owner = session;
+        if (!owner) throw failure('needs_credentials');
+        const result = owner.pending.then(() => {
+            if (owner !== session) throw failure('needs_credentials');
+            return operation(owner);
+        });
+        owner.pending = result.catch(() => {});
+        return result;
+    }
+
+    async function read(path, owner) {
+        const { http, body } = await authenticated(owner, '/web/v1/dashboard/' + path);
         if ([401, 403].includes(http) || [401, 403].includes(Number(body.code))) {
-            if (token === session) clear();
+            if (owner === session) clear();
             throw failure('needs_credentials');
         }
         if (http === 404 && path.startsWith('radio/')) return {};
@@ -203,44 +219,51 @@ export function createDirectH5({ address = '192.168.0.1' } = {}) {
         return body.data;
     }
 
-    async function status() {
-        const session = token;
-        if (!session) throw failure('needs_credentials');
+    async function status(owner) {
         // Sequential reads match the stock UI and avoid crowding the modem.
-        const lte = await read('radio/nsacellinfo', session);
-        if (token !== session) throw failure('needs_credentials');
-        const nr = await read('radio/nrcellinfo', session);
-        if (token !== session) throw failure('needs_credentials');
-        const internet = await read('internetinfo', session);
-        if (token !== session) throw failure('needs_credentials');
+        const lte = await read('radio/nsacellinfo', owner);
+        const nr = await read('radio/nrcellinfo', owner);
+        const internet = await read('internetinfo', owner);
         const snapshot = h5Snapshot(lte, nr, internet);
         if (snapshot.state === 'connected') {
             // This optional table is absent on some accounts/firmware releases.
             // A rejected CA read must not clear a working dashboard session.
             try {
-                const { http, body } = await request('/web/v1/dashboard/radio/cainfo', { authorization: session });
+                const { http, body } = await authenticated(owner, '/web/v1/dashboard/radio/cainfo');
                 if (http === 200 && Number(body.code) === 200) snapshot.carriers = h5Carriers(body.data);
             } catch {
                 // The completed serving-cell reads are still valid.
             }
-            if (token !== session) throw failure('needs_credentials');
         }
+        if (owner !== session) throw failure('needs_credentials');
         return snapshot;
     }
-    function lockClient() {
-        if (!token) throw failure('needs_credentials');
-        if (!bandLock) throw failure('lock_unavailable');
-        return bandLock;
+    function bandSession() {
+        if (!session) throw failure('needs_credentials');
+        if (!session.bandLock) throw failure('lock_unavailable');
+        if (session.writing) throw failure('lock_busy');
+        return session;
     }
-    async function applyBandLock(snapshot, desired) {
-        const client = lockClient();
-        if (globalThis.navigator?.locks) {
-            return navigator.locks.request('btsmapa-band-lock:' + address, { ifAvailable: true }, lock => {
-                if (!lock) throw failure('lock_busy');
-                return client.applyBandLock(snapshot, desired);
+    async function readBandLock(radio) {
+        const owner = bandSession();
+        return enqueue(() => owner.bandLock.readBandLock(radio));
+    }
+    async function applyBandLock(snapshot, desired, beforeWrite) {
+        const owner = bandSession();
+        owner.writing = true;
+        try {
+            return await enqueue(() => {
+                if (globalThis.navigator?.locks) {
+                    return navigator.locks.request('btsmapa-band-lock:' + address, { ifAvailable: true }, lock => {
+                        if (!lock) throw failure('lock_busy');
+                        return owner.bandLock.applyBandLock(snapshot, desired, beforeWrite);
+                    });
+                }
+                return owner.bandLock.applyBandLock(snapshot, desired, beforeWrite);
             });
+        } finally {
+            owner.writing = false;
         }
-        return client.applyBandLock(snapshot, desired);
     }
-    return { probe, login, status, clear, readBandLock: async radio => lockClient().readBandLock(radio), applyBandLock };
+    return { probe, login, status: () => enqueue(status), clear, readBandLock, applyBandLock };
 }

@@ -1,6 +1,6 @@
 import { cellIdentity, cellTechnology } from './bts-search.mjs';
-import { h5BandSummary, h5CarrierLabel } from './h5-bands.mjs';
-import { setupH5LockPanel } from './h5-lock-panel.mjs';
+import { h5BandSummary, h5CarrierLabel, h5SignalSummary } from './h5-bands.mjs?v=12';
+import { setupH5LockPanel, h5ServingContext } from './h5-lock-panel.mjs?v=12';
 
 function operatorKey(value) {
     const name = String(value ?? '').normalize('NFKC').toLowerCase().replace(/[ ._-]/g, '');
@@ -45,6 +45,7 @@ const messages = {
     disconnected: 'Anténa je dostupná. Čekám na připojení k mobilní síti.',
     error: 'Stav antény se nepodařilo načíst.',
 };
+const wifiHint = 'Mapa i Moje poloha fungují bez H5. Pro zobrazení připojené BTS, pásem a signálu připojte zařízení k Wi-Fi routeru s internetem z H5 a zkuste to znovu.';
 
 export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     const local = !!document.querySelector('meta[name="bts-h5-local"][content="1"]');
@@ -56,11 +57,12 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     const status = panel.querySelector('[role=status]');
     const actions = panel.querySelector('.h5-sites');
     const carriers = document.getElementById('h5-carriers');
+    const updated = document.getElementById('h5-updated');
     const setup = document.getElementById('h5-setup');
-    const reader = document.getElementById('h5-reader');
     const form = document.getElementById('h5-login');
     const submit = form.querySelector('button');
     const addressForm = document.getElementById('h5-address');
+    const more = document.getElementById('h5-more') || addressForm;
     let current = null;
     let timer;
     let lastView = '';
@@ -80,17 +82,43 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         }
         return data;
     }
+    async function readLocalStatus() {
+        const response = await fetch('/api/h5/status', {
+            cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(20000)
+        });
+        if (!response.ok) throw new Error('H5');
+        return response.json();
+    }
     const lockEditor = setupH5LockPanel({
         read(session, radio) {
             return local ? localBandLock(radio) : session.client.readBandLock(radio);
         },
-        apply(session, snapshot, wanted) {
+        apply(session, snapshot, wanted, beforeWrite) {
+            beforeWrite?.();
             return local ? localBandLock(snapshot.radio, { radio: snapshot.radio, nonce: snapshot.nonce,
-                revision: snapshot.revision, ...wanted }) : session.client.applyBandLock(snapshot, wanted);
+                revision: snapshot.revision, ...wanted }) : session.client.applyBandLock(snapshot, wanted, beforeWrite);
+        },
+        async readStatus(session, observed) {
+            if (current !== session) throw new Error('Expired H5 session');
+            const snapshot = local ? await readLocalStatus() : await session.client.status();
+            if (current !== session) throw new Error('Expired H5 session');
+            const links = await present(session, snapshot);
+            if (current !== session) throw new Error('Expired H5 session');
+            if (snapshot?.state !== 'connected' || h5ServingContext(snapshot) !== observed) {
+                display(status.textContent + ' · Připojení se změnilo. Výběr pásem potvrďte znovu u aktuální BTS.',
+                    links ?? [], { repeat: true });
+            }
+            return snapshot;
         }
     });
 
     function updateCarriers(snapshot) {
+        if (updated) {
+            updated.hidden = snapshot?.state !== 'connected';
+            const readAt = updated.hidden ? null : new Date();
+            updated.dateTime = readAt?.toISOString() ?? '';
+            updated.textContent = readAt ? 'Odečet ' + readAt.toLocaleTimeString('cs-CZ') : '';
+        }
         const labels = snapshot?.state === 'connected'
             ? (snapshot.carriers ?? []).map(carrier => h5CarrierLabel(carrier, snapshot)).filter(Boolean) : [];
         const key = labels.join('\n');
@@ -118,8 +146,9 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (status.textContent !== message) status.textContent = message;
         refresh.hidden = !(repeat && !local);
         setup.hidden = !(signIn && admin);
-        reader.hidden = !(fallback && !local);
-        addressForm.hidden = reader.hidden;
+        more.hidden = !(fallback && !local);
+        if (more.hidden) more.open = false;
+        addressForm.hidden = more.hidden;
         const wasSigningIn = !form.hidden;
         const hadFormFocus = form.contains(document.activeElement);
         form.hidden = !(signIn && !local);
@@ -128,6 +157,9 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         } else if (form.hidden && hadFormFocus) {
             panel.focus({ preventScroll: true });
         }
+        const linkView = JSON.stringify(links.map(link => [link.operator, link.radio, link.site.id, link.label, link.site.name]));
+        if (actions.dataset.h5Links === linkView) return;
+        actions.dataset.h5Links = linkView;
         actions.replaceChildren();
         for (const { operator, label, site } of links) {
             const select = document.createElement('button');
@@ -156,6 +188,8 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (snapshot.mode) parts.push(/^(?:SA|NSA)$/.test(snapshot.mode) ? '5G ' + snapshot.mode : snapshot.mode);
         const bands = h5BandSummary(snapshot);
         if (bands) parts.push('Pásma: ' + bands);
+        const signal = h5SignalSummary(snapshot);
+        if (signal) parts.push(signal);
         const cells = servingCells(snapshot);
         const key = JSON.stringify(cells);
         if (key !== session.resolved) {
@@ -196,6 +230,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         display(parts.join(' · '), links, { repeat: true });
         session.target = links[0];
         await focusFirst(session);
+        return links;
     }
 
     async function focusFirst(session) {
@@ -216,14 +251,10 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         try {
             let snapshot;
             if (local) {
-                const response = await fetch('/api/h5/status', {
-                    cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(20000)
-                });
-                if (!response.ok) throw new Error('H5');
-                snapshot = await response.json();
+                snapshot = await readLocalStatus();
             } else {
                 if (!session.client) {
-                    const { createDirectH5 } = await import('./h5-direct.mjs');
+                    const { createDirectH5 } = await import('./h5-direct.mjs?v=12');
                     if (current !== session) return;
                     session.client = createDirectH5({ address: session.address });
                 }
@@ -246,6 +277,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                     return;
                 }
                 snapshot = await session.client.status();
+                poll = true;
             }
             if (current === session) await present(session, snapshot);
         } catch (error) {
@@ -264,10 +296,10 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                 session.client?.clear();
                 session.verified = false;
                 session.signedIn = false;
-                const message = error.code === 'device'
-                    ? `Zařízení na ${session.address} odpovědělo, ale mapě se nepodařilo ověřit GreenPacket H5. Zkontrolujte, zda stejnou adresu nepoužívá Wi-Fi router.`
-                    : `H5 není dostupná. Zkontrolujte, že na ${session.address} otevřete správu GreenPacket H5, a povolte mapě v prohlížeči přístup k místní síti.`;
-                display(message, [], { fallback: true, repeat: true });
+                const detail = error.code === 'device'
+                    ? `Na ${session.address} odpovědělo zařízení, které mapa nerozpoznala jako GreenPacket H5 (stejnou adresu může používat Wi-Fi router).`
+                    : `Ověřte, že na ${session.address} otevřete správu GreenPacket H5 a že má mapa v prohlížeči přístup k místní síti.`;
+                display(wifiHint + ' ' + detail, [], { fallback: true, repeat: true });
                 poll = false;
             } else {
                 display(local ? 'Údaje H5 nebo data mapy se nepodařilo načíst. Zkusím to znovu.' :
@@ -279,7 +311,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                 submit.disabled = false;
                 refresh.disabled = false;
                 session.poll = poll;
-                if (poll && !document.hidden) timer = setTimeout(() => update(session), 10000);
+                if (poll && !document.hidden) timer = setTimeout(() => update(session), local ? 10000 : 5000);
             }
         }
     }
@@ -335,11 +367,12 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         update(current);
     }
     function interrupted(message, offline = false) {
-        if (!current || (!current.busy && !current.signedIn && (!offline || !reader.hidden))) return;
+        if (!current || (!current.busy && !current.signedIn && (!offline || !more.hidden))) return;
         const address = current.address;
         clearSession();
         current = sessionFor(address);
-        display(message, [], { fallback: true });
+        refresh.disabled = false;
+        display(message, [], { fallback: true, repeat: true });
     }
     button.addEventListener('click', refreshPanel);
     refresh.addEventListener('click', refreshPanel);
@@ -355,7 +388,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         const input = addressForm.elements.address;
         const address = input.value.trim();
         const session = current;
-        const { isPrivateH5Address } = await import('./h5-direct.mjs');
+        const { isPrivateH5Address } = await import('./h5-direct.mjs?v=12');
         if (current !== session) return;
         if (!isPrivateH5Address(address)) {
             input.setCustomValidity('Zadejte soukromou IPv4 adresu antény, například 192.168.0.1.');
@@ -379,7 +412,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (!document.hidden && current?.poll) update(current);
     });
     if (!local) {
-        window.addEventListener('offline', () => interrupted('Síť se odpojila. Připojte se k anténě a znovu stiskněte H5.', true));
+        window.addEventListener('offline', () => interrupted(wifiHint + ' Zařízení je teď offline.', true));
         navigator.connection?.addEventListener?.('change', () => interrupted('Připojení se změnilo. Pro nový odečet stiskněte H5.'));
         window.addEventListener('pagehide', () => interrupted('Pro nový odečet stiskněte H5.', true));
     }

@@ -1,7 +1,7 @@
 import { createBtsSearch } from './bts-search.mjs';
 import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs';
-import { setupH5Map } from './h5-map.mjs';
-import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs';
+import { setupH5Map } from './h5-map.mjs?v=12';
+import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=12';
 
 const operators = {
     o2: { name: 'O2', file: 'bts-data.json', color: '#1963ae', stroke: '#ffffff' },
@@ -54,26 +54,31 @@ const h5Map = setupH5Map({
         lastH5Reading = snapshot;
         lastH5ReadAt = snapshot ? Date.now() : undefined;
         paintServingSites();
+        measurement?.setServing?.(snapshot, links);
         if (popupDetail) {
             const connection = connectionForSite(popupDetail.operator, popupDetail.id);
             updateBtsH5Detail(popupDetail.element, connection);
             syncBandLock(popupDetail, connection);
         }
     },
-    async showSite(operator, site, selected) {
-        if (selected) followH5 = true;
-        if (!mapDataReady || !followH5) return false;
-        if (measurement?.active) {
-            if (!selected) return false;
-            if (measurement.pick(site.coords, site.name)) return true;
-        }
-        if (operator !== currentOperator && !await loadBtsData(operator)) return false;
-        if (!followH5 || !connectionForSite(operator, site.id)) return false;
-        if (selected) focusBts(site);
-        else map.easeTo({ center: site.coords, zoom: 16 });
-        return true;
-    }
+    showSite: showServingSite
 });
+function pickMeasurementSite(site, operator = currentOperator) {
+    return measurement?.pick(site.coords, site.name, { operator, id: site.id });
+}
+async function showServingSite(operator, site, selected, useForMeasurement = true) {
+    if (selected) followH5 = true;
+    if (!mapDataReady || !followH5) return false;
+    if (measurement?.active) {
+        if (!selected) return false;
+        if (useForMeasurement && pickMeasurementSite(site, operator)) return true;
+    }
+    if (operator !== currentOperator && !await loadBtsData(operator)) return false;
+    if (!followH5 || !connectionForSite(operator, site.id)) return false;
+    if (selected) focusBts(site);
+    else map.easeTo({ center: site.coords, zoom: 16 });
+    return true;
+}
 document.getElementById('search-input').addEventListener('focus', pauseH5Focus);
 document.getElementById('h5-connect').addEventListener('click', () => {
     if (!initialParams.has('bts') && !initialParams.has('operator')) followH5 = true;
@@ -224,6 +229,7 @@ function initMap() {
             getPosition: () => manualCoordinates ? { coords: manualCoordinates, gps: false } :
                 gpsCoordinates ? { coords: gpsCoordinates, gps: true } : null,
             requestGps: () => gpsFixPending || geolocateControl.trigger(),
+            onServingDetail: ({ operator, site }) => showServingSite(operator, site, true, false),
             onStart() {
                 pauseH5Focus();
                 setNearestActive(false);
@@ -232,13 +238,14 @@ function initMap() {
                 document.getElementById('map-tools').open = false;
             }
         });
+        measurement.setServing?.(lastH5Reading, servingLinks);
         search = createBtsSearch({
             input: document.getElementById('search-input'),
             results: document.getElementById('search-results'),
             clearButton: document.getElementById('search-clear'),
             onSelectBts(site) {
                 if (nearestMode === 'pick') useNearestPoint(site.coords);
-                else if (!measurement.pick(site.coords, site.name)) focusBts(site);
+                else if (!pickMeasurementSite(site)) focusBts(site);
             },
             onSelectCoordinates(lng, lat) {
                 if (nearestMode === 'pick') useNearestPoint([lng, lat]);
@@ -262,7 +269,7 @@ function initMap() {
                     nearestDistance = distance;
                 }
             }
-            if (nearestSite && !measurement.pick(nearestSite.coords, nearestSite.name)) showBts(nearestSite);
+            if (nearestSite && !pickMeasurementSite(nearestSite)) showBts(nearestSite);
         });
         map.on('click', (event) => {
             if (nearestMode === 'pick') {
@@ -343,7 +350,8 @@ function showBts(site, focus = false, openSectorDetail = false) {
     shareUrl.searchParams.set('bts', site.id);
     map.setFilter('selected-bts', ['==', ['get', 'id'], site.id]);
     const element = createBtsDetail(site, {
-        operator: currentOperator, shareUrl: shareUrl.href, onMeasure: measurement?.start, h5Connection
+        operator: currentOperator, shareUrl: shareUrl.href,
+        onMeasure: selected => measurement.start(selected, { operator: currentOperator, origin: nearestOrigin() }), h5Connection
     });
     const detail = { element, operator: currentOperator, id: site.id, releaseBandLock: null };
     popupDetail = detail;
@@ -1032,6 +1040,11 @@ let nearestMode = null; // pick, point or gps
 let nearestPoint = null;
 let nearestMarkers = [];
 
+function nearestOrigin() {
+    const coords = nearestMode === 'gps' ? gpsCoordinates : nearestPoint;
+    return nearestMode && coords ? { coords, gps: nearestMode === 'gps' } : null;
+}
+
 function clearNearestLines() {
     if (map.getLayer(NEAREST_LAYER_LINE)) map.removeLayer(NEAREST_LAYER_LINE);
     if (map.getSource(NEAREST_SOURCE)) map.removeSource(NEAREST_SOURCE);
@@ -1086,6 +1099,8 @@ function showNearestLines(origin, nearest) {
 function refreshNearest() {
     const panel = document.getElementById('nearest-panel');
     const list = document.getElementById('nearest-list');
+    const aim = document.getElementById('nearest-aim');
+    if (aim) aim.hidden = true;
     panel.hidden = !nearestMode;
     map.getContainer().classList.toggle('nearest-picking', nearestMode === 'pick');
     const position = nearestMode === 'gps' ? gpsCoordinates : nearestPoint;
@@ -1104,6 +1119,10 @@ function refreshNearest() {
         return;
     }
     showNearestLines(position, nearest);
+    if (aim) {
+        aim.dataset.site = nearest[0].site.id;
+        aim.hidden = false;
+    }
     setStatus('nearest-status', nearestMode === 'gps' ? 'Vzdálenost od vaší polohy' : 'Vzdálenost od vybraného místa');
     nearest.forEach(({ site, distance }, index) => {
         let row = list.children[index];
@@ -1153,6 +1172,11 @@ function setNearestActive(active) {
 }
 
 function setupNearest() {
+    document.getElementById('nearest-aim')?.addEventListener('click', event => {
+        const origin = nearestOrigin();
+        const site = operatorSitesById.get(event.currentTarget.dataset.site);
+        if (origin && site) measurement.start(site, { operator: currentOperator, origin });
+    });
     document.getElementById('nearest-btn').addEventListener('click', () => setNearestActive(!nearestMode));
     document.getElementById('nearest-close').addEventListener('click', () => setNearestActive(false));
     document.getElementById('nearest-choose').addEventListener('click', () => {

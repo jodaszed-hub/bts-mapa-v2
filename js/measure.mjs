@@ -56,15 +56,19 @@ export function turnGuidance(azimuth, heading) {
     return `Otočte telefon ${delta > 0 ? 'doprava' : 'doleva'} o ${Math.round(Math.abs(delta))}°`;
 }
 
-export function setupMeasurement(map, { getPosition, requestGps, onStart }) {
+export function setupMeasurement(map, { getPosition, requestGps, onStart, onServingDetail }) {
     const toggle = document.getElementById('measure-btn');
     const panel = document.getElementById('measure-panel');
     const text = document.getElementById('measure-result');
     const target = document.getElementById('measure-target');
+    const serving = document.getElementById('measure-serving');
+    const servingActions = document.getElementById('measure-serving-actions');
     const gps = document.getElementById('measure-gps');
     const fromButton = document.getElementById('measure-from');
     const toButton = document.getElementById('measure-to');
     let state = null;
+    let h5Connected = false;
+    let servingLinks = [];
     let a;
     let b;
     let heading = null;
@@ -79,6 +83,28 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart }) {
     const arrow = document.getElementById('measure-arrow');
     const turn = document.getElementById('measure-turn');
     const mapCompass = document.getElementById('compass-btn');
+
+    function matchesTarget(link) {
+        return link.operator === state.station.operator && link.site.id === state.station.id;
+    }
+    function refreshServing() {
+        if (!serving || !servingActions) return;
+        const visible = h5Connected && !!state?.station && state.picking !== 'to';
+        const matches = visible ? servingLinks.filter(matchesTarget) : [];
+        let message = '';
+        if (visible) {
+            if (matches.length) message = 'H5 je připojená k cílové BTS (' + matches.map(link => link.label).join(' a ') + ').';
+            else if (servingLinks.length) message = 'H5 hlásí připojení k jiné BTS (' + servingLinks.map(link => link.label).join(' a ') + ').';
+            else message = 'Polohu připojené BTS se zatím nepodařilo ověřit.';
+        }
+        if (serving.textContent !== message) serving.textContent = message;
+        serving.hidden = !visible;
+        servingActions.hidden = !matches.length;
+    }
+    document.getElementById('measure-serving-detail')?.addEventListener('click', () => {
+        const link = state?.station && servingLinks.find(matchesTarget);
+        if (h5Connected && link) onServingDetail?.(link);
+    });
 
     function updateAim() {
         compass.hidden = !state?.from || !state?.to || !!state.picking;
@@ -139,6 +165,7 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart }) {
         previewVisible = false;
         panel.hidden = !state;
         updateAim();
+        refreshServing();
         toggle.classList.toggle('active', !!state);
         toggle.setAttribute('aria-pressed', String(!!state));
         map.getContainer().classList.toggle('is-measuring', !!state?.picking);
@@ -162,16 +189,17 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart }) {
         if (fit && from && to) frame(heading ?? map.getBearing());
     }
 
-    function start(site) {
+    function start(site, { operator, origin } = {}) {
         onStart();
-        const pos = getPosition();
-        const from = state?.from ?? pos?.coords ?? null;
+        const pos = origin ?? (state?.from ? { coords: state.from, gps: state.gps } : getPosition());
+        const from = pos?.coords ?? null;
         const to = site?.coords ?? null;
-        state = { from, to, name: site?.name ?? '', gps: state?.gps ?? pos?.gps ?? false,
+        state = { from, to, name: site?.name ?? '', gps: pos?.gps ?? false,
+            station: site && operator ? { operator, id: site.id } : null,
             picking: !from ? 'from' : to ? null : 'to' };
         render(true);
     }
-    function pick(point, name = '') {
+    function pick(point, name = '', station = null) {
         if (!state?.picking) return false;
         if (state.picking === 'from') {
             state.from = point;
@@ -180,6 +208,7 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart }) {
         } else {
             state.to = point;
             state.name = name;
+            state.station = station;
             state.picking = null;
         }
         render(true);
@@ -253,6 +282,11 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart }) {
         if (event.isTrusted) compassStartedFor = null;
     });
     return { start, pick, fixGps, clear, gpsError,
+        setServing(snapshot, links) {
+            h5Connected = snapshot?.state === 'connected';
+            servingLinks = links;
+            refreshServing();
+        },
         setHeading(active, value, useMagnetic = false) {
             if (active && !compassOn) frameOnHeading = true;
             // A permission prompt can complete after the user leaves measurement.

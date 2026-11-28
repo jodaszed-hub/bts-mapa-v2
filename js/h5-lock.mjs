@@ -128,7 +128,7 @@ export function createBandLockClient(request) {
         return remember(await load(radio));
     }
 
-    async function applyBandLock(snapshot, desired) {
+    async function applyBandLock(snapshot, desired, beforeWrite) {
         if (writing) throw error('lock_busy');
         const saved = snapshots.get(snapshot?.radio);
         if (!saved || saved.revision !== snapshot.revision) throw error('lock_conflict');
@@ -143,6 +143,7 @@ export function createBandLockClient(request) {
             const items = changes(current, bands);
             if (!items.length) return remember(current);
             if (identityOf(await request('/web/v1/setting/deviceinfo')) !== current.identity) throw error('lock_conflict');
+            beforeWrite?.();
             snapshots.delete(snapshot.radio);
             // One batch for one technology. A timeout may follow a successful write.
             try {

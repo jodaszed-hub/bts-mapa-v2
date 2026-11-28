@@ -59,6 +59,39 @@ export function h5BandSummary(snapshot) {
     return [...labels].join(' · ');
 }
 
+/** A short live readout, without assigning the generic NSA dashboard to a radio. */
+export function h5SignalSummary(snapshot) {
+    if (snapshot?.state !== 'connected') return '';
+    const measured = (value, low, high) => {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(value.trim()))) return null;
+        const number = Number(value);
+        return Number.isFinite(number) && number >= low && number <= high ? number : null;
+    };
+    const radios = new Map();
+    for (const carrier of snapshot.carriers ?? []) {
+        const rsrp = measured(carrier.rsrp, -160, 0);
+        const { radio, label } = carrierInfo(carrier, snapshot);
+        if (rsrp === null || !radio) continue;
+        const primary = /(?:^|[^A-Z])PCC(?:$|[^A-Z])/i.test(text(carrier.type));
+        if (!radios.has(radio) || (primary && !radios.get(radio).primary)) {
+            radios.set(radio, { label, rsrp, primary });
+        }
+    }
+    const readings = ['lte', 'nr'].filter(radio => radios.has(radio)).map(radio => {
+        const { label, rsrp } = radios.get(radio);
+        return [radio === 'lte' ? 'LTE' : '5G', label, 'RSRP', rsrp, 'dBm'].filter(value => value !== '').join(' ');
+    });
+    if (readings.length) return readings.join(' · ');
+    // H5's Internet dashboard does not identify the measured radio in NSA.
+    for (const [field, label, unit, low, high] of [
+        ['rsrp', 'RSRP', 'dBm', -160, 0], ['sinr', 'SINR', 'dB', -50, 100], ['rsrq', 'RSRQ', 'dB', -50, 10]
+    ]) {
+        const value = measured(snapshot[field], low, high);
+        if (value !== null) return `${label} H5 ${value} ${unit}`;
+    }
+    return '';
+}
+
 export function h5CarrierLabel(carrier, snapshot) {
     const { radio, label } = carrierInfo(carrier, snapshot);
     const parts = [text(carrier.type), label];

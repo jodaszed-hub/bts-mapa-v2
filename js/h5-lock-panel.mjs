@@ -12,6 +12,8 @@ const messages = {
     lock_invalid: 'Anténa tento výběr pásem nepřijala. Načtěte znovu dostupná pásma.',
     lock_unverified: 'Výsledek změny se nepodařilo ověřit. Po obnovení spojení načtěte stav znovu.',
     lock_busy: 'Probíhá jiná operace s pásmy. Za chvíli načtěte stav znovu.',
+    lock_target_changed: 'Připojená BTS se mezitím změnila nebo již není dostupná. Načtěte nový odečet a výběr pásem potvrďte znovu u aktuální BTS.',
+    lock_target_unverified: 'Aktuální připojení k této BTS se nepodařilo ověřit. Nic se neuložilo. Načtěte nový odečet a výběr pásem potvrďte znovu.',
     needs_credentials: 'Pro čtení nastavení se znovu přihlaste k H5.',
     network: 'Spojení s anténou se nepodařilo navázat. Zkontrolujte místní síť a zkuste nový odečet.'
 };
@@ -23,7 +25,12 @@ function describe(radio, mode, bands) {
     return bands.map(band => bandName(radio, band)).join(', ') || 'vlastní pravidla antény';
 }
 
-export function setupH5LockPanel({ read, apply }) {
+export function h5ServingContext(snapshot) {
+    return JSON.stringify([snapshot?.state, snapshot?.mode, snapshot?.operator,
+        snapshot?.lte?.eci, snapshot?.lte?.plmn, snapshot?.nr?.nci, snapshot?.nr?.plmn]);
+}
+
+export function setupH5LockPanel({ read, apply, readStatus }) {
     const el = id => document.getElementById('h5-lock-' + id);
     const openButton = el('open');
     const home = el('home');
@@ -47,6 +54,7 @@ export function setupH5LockPanel({ read, apply }) {
     let confirming = false;
     let phase = '';
     let preferred = 'lte';
+    let servingContext = '';
 
     function clearDraft() {
         settings = null;
@@ -149,11 +157,36 @@ export function setupH5LockPanel({ read, apply }) {
             return;
         }
         const ticket = ++generation;
+        const owner = session;
+        const station = target;
+        const observed = servingContext;
+        const baseline = settings;
+        const stillCurrent = () => generation === ticket && session === owner && target === station &&
+            !editor.hidden && servingContext === observed && (!station || matched(station.operator, station.id));
+        const beforeWrite = () => {
+            if (!stillCurrent()) throw Object.assign(new Error('Band Lock'), { code: 'lock_target_changed' });
+        };
         phase = 'write';
-        status.textContent = 'Ukládám změnu a ověřuji nastavení v anténě…';
+        status.textContent = station ? 'Ověřuji aktuálně připojenou BTS před změnou pásem…' :
+            'Ukládám změnu a ověřuji nastavení v anténě…';
         updateButtons();
         try {
-            const next = await apply(session, settings, wanted);
+            if (station) {
+                let fresh;
+                try {
+                    if (typeof readStatus !== 'function') throw new Error('Missing status reader');
+                    fresh = await readStatus(owner, observed);
+                } catch {
+                    throw Object.assign(new Error('Band Lock'), { code: 'lock_target_unverified' });
+                }
+                if (!stillCurrent()) return;
+                if (fresh?.state !== 'connected' || h5ServingContext(fresh) !== observed) {
+                    throw Object.assign(new Error('Band Lock'), { code: 'lock_target_changed' });
+                }
+                beforeWrite();
+                status.textContent = 'Ukládám změnu a ověřuji nastavení v anténě…';
+            }
+            const next = await apply(owner, baseline, wanted, station ? beforeWrite : undefined);
             if (generation !== ticket) return;
             if (next?.mode !== wanted.mode || !Array.isArray(next.selected) || next.selected.length !== wanted.bands.length ||
                 !wanted.bands.every(band => next.selected.includes(band))) {
@@ -219,10 +252,18 @@ export function setupH5LockPanel({ read, apply }) {
     return {
         connect(next, links, snapshot) {
             sites = links;
-            if (next !== session || (target && !matched(target.operator, target.id))) close();
+            // A draft belongs to the serving cell observed when it was opened,
+            // including drafts in the main H5 panel and same-site cell changes.
+            const context = h5ServingContext(snapshot);
+            const changed = session && context !== servingContext;
+            const remount = next === session && changed && target && matched(target.operator, target.id)
+                ? { host: editor.parentNode, site: target } : null;
+            if (next !== session || changed || (target && !matched(target.operator, target.id))) close();
+            servingContext = context;
             session = next;
             openButton.hidden = !session;
             preferred = /^(?:5G\s*)?SA$/i.test(snapshot?.mode) ? 'nr' : 'lte';
+            if (remount) open(remount.host, remount.site);
         },
         mount(host, operator, id) {
             if (!session || !matched(operator, id)) return () => {};
