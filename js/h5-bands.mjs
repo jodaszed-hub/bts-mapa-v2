@@ -1,4 +1,4 @@
-import { h5CarrierRadio } from './h5-direct.mjs';
+import { h5CarrierRadio } from './h5-direct.mjs?v=13';
 import { channelFrequencyMHz, lteBandForDownlink, radioForBandChannel } from './h5-frequency.mjs';
 
 const mhzFormat = new Intl.NumberFormat('cs-CZ', { useGrouping: false, maximumFractionDigits: 3 });
@@ -20,6 +20,11 @@ function modeRadio(mode) {
     return null;
 }
 
+export function h5RadioAllowed(mode, radio) {
+    const active = modeRadio(mode);
+    return !active || active === radio;
+}
+
 function bandLabel(raw, radio) {
     const number = bandNumber(raw);
     if (!number) return text(raw);
@@ -39,20 +44,31 @@ function carrierInfo(carrier, snapshot) {
     return { radio, label: bandLabel(band, radio) };
 }
 
+export function h5VisibleCarriers(snapshot) {
+    return (snapshot?.carriers ?? []).filter(carrier => {
+        const { radio } = carrierInfo(carrier, snapshot);
+        return !radio || h5RadioAllowed(snapshot.mode, radio);
+    });
+}
+
 export function h5BandSummary(snapshot) {
     if (snapshot?.state !== 'connected') return '';
     const labels = new Set();
     for (const [value, radio] of [[snapshot.lte?.band, 'lte'], [snapshot.nr?.band, 'nr']]) {
-        if (text(value)) labels.add(bandLabel(value, h5CarrierRadio(null, value) ?? radio));
+        const reported = h5CarrierRadio(null, value) ?? radio;
+        if (text(value) && h5RadioAllowed(snapshot.mode, radio) && h5RadioAllowed(snapshot.mode, reported)) {
+            labels.add(bandLabel(value, reported));
+        }
     }
-    for (const carrier of snapshot.carriers ?? []) {
+    for (const carrier of h5VisibleCarriers(snapshot)) {
         const { label } = carrierInfo(carrier, snapshot);
         if (label) labels.add(label);
     }
     if (text(snapshot.band)) {
         const radio = h5CarrierRadio(null, snapshot.band) ?? modeRadio(snapshot.mode);
         const number = bandNumber(snapshot.band);
-        if (radio || !number || !(labels.has('B' + number) || labels.has('n' + number))) {
+        if ((!radio || h5RadioAllowed(snapshot.mode, radio)) &&
+            (radio || !number || !(labels.has('B' + number) || labels.has('n' + number)))) {
             labels.add(bandLabel(snapshot.band, radio));
         }
     }
@@ -68,7 +84,7 @@ export function h5SignalSummary(snapshot) {
         return Number.isFinite(number) && number >= low && number <= high ? number : null;
     };
     const radios = new Map();
-    for (const carrier of snapshot.carriers ?? []) {
+    for (const carrier of h5VisibleCarriers(snapshot)) {
         const rsrp = measured(carrier.rsrp, -160, 0);
         const { radio, label } = carrierInfo(carrier, snapshot);
         if (rsrp === null || !radio) continue;

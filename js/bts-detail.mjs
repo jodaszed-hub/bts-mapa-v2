@@ -1,5 +1,5 @@
 import { cellIdentity, cellTechnology } from './bts-search.mjs';
-import { h5BandSummary, h5CarrierLabel } from './h5-bands.mjs';
+import { h5BandSummary, h5CarrierLabel, h5RadioAllowed, h5VisibleCarriers } from './h5-bands.mjs?v=13';
 
 const BAND_NAMES = {
     GSM: '2G',
@@ -68,7 +68,7 @@ export function updateBtsH5Detail(detail, connection) {
     const matched = snapshot?.state === 'connected' ? [
         ['lte', 'LTE na této BTS', 'ECI', snapshot.lte?.eci],
         ['nr', '5G na této BTS', 'NCI', snapshot.nr?.nci],
-    ].filter(([radio, , , id]) => connection.radios?.includes(radio) && reported(id)) : [];
+    ].filter(([radio, , , id]) => h5RadioAllowed(snapshot.mode, radio) && connection.radios?.includes(radio) && reported(id)) : [];
     if (!matched.length) {
         if (!section.hidden) {
             section.hidden = true;
@@ -95,13 +95,13 @@ export function updateBtsH5Detail(detail, connection) {
     }
     section.querySelector('dl').replaceChildren(...rows.flatMap(([label, value]) => [element('dt', label), element('dd', value)]));
     const note = section.querySelector('p');
-    note.textContent = !reported(snapshot.nr?.nci) && reported(snapshot.nr?.pci)
+    note.textContent = h5RadioAllowed(snapshot.mode, 'nr') && !reported(snapshot.nr?.nci) && reported(snapshot.nr?.pci)
         ? `5G PCI ${snapshot.nr.pci} · Pro určení 5G vysílače chybí NCI.` : '';
     note.hidden = !note.textContent;
 
     const carriers = section.querySelector('details');
     const items = [];
-    for (const carrier of snapshot.carriers ?? []) {
+    for (const carrier of h5VisibleCarriers(snapshot)) {
         const data = h5CarrierLabel(carrier, snapshot);
         const measurements = labeledValues([['RSRP', carrier.rsrp, 'dBm'], ['RSRQ', carrier.rsrq, 'dB'],
             ['RSSI', carrier.rssi, 'dBm'], ['CINR', carrier.cinr, 'dB']]);

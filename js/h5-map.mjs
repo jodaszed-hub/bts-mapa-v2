@@ -1,5 +1,5 @@
 import { cellIdentity, cellTechnology } from './bts-search.mjs';
-import { h5BandSummary, h5CarrierLabel, h5SignalSummary } from './h5-bands.mjs?v=12';
+import { h5BandSummary, h5CarrierLabel, h5SignalSummary, h5RadioAllowed, h5VisibleCarriers } from './h5-bands.mjs?v=13';
 import { setupH5LockPanel, h5ServingContext } from './h5-lock-panel.mjs?v=12';
 
 function operatorKey(value) {
@@ -20,6 +20,7 @@ export function servingCells(snapshot) {
     if (snapshot?.state !== 'connected') return [];
     const cells = [];
     for (const [radio, field, label] of [['lte', 'eci', 'LTE'], ['nr', 'nci', '5G']]) {
+        if (!h5RadioAllowed(snapshot.mode, radio)) continue;
         const data = snapshot[radio];
         const raw = data?.[field];
         if (!/^\d+$/.test(raw ?? '')) continue;
@@ -43,6 +44,7 @@ const messages = {
     needs_credentials: 'Pro první načtení je potřeba přihlášení.',
     auth_failed: 'Přihlášení k anténě se nezdařilo.',
     disconnected: 'Anténa je dostupná. Čekám na připojení k mobilní síti.',
+    connecting: 'H5 se připojuje k mobilní síti. Čekám na potvrzení buňky.',
     error: 'Stav antény se nepodařilo načíst.',
 };
 const wifiHint = 'Mapa i Moje poloha fungují bez H5. Pro zobrazení připojené BTS, pásem a signálu připojte zařízení k Wi-Fi routeru s internetem z H5 a zkuste to znovu.';
@@ -120,7 +122,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             updated.textContent = readAt ? 'Odečet ' + readAt.toLocaleTimeString('cs-CZ') : '';
         }
         const labels = snapshot?.state === 'connected'
-            ? (snapshot.carriers ?? []).map(carrier => h5CarrierLabel(carrier, snapshot)).filter(Boolean) : [];
+            ? h5VisibleCarriers(snapshot).map(carrier => h5CarrierLabel(carrier, snapshot)).filter(Boolean) : [];
         const key = labels.join('\n');
         if (key === lastCarrierList) return;
         lastCarrierList = key;
@@ -174,7 +176,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     async function present(session, snapshot) {
         updateCarriers(snapshot);
         if (snapshot.state !== 'connected') {
-            lockEditor.connect(snapshot.state === 'disconnected' && (admin || !local) ? session : null, [], snapshot);
+            lockEditor.connect(['disconnected', 'connecting'].includes(snapshot.state) && (admin || !local) ? session : null, [], snapshot);
             onServingChange(null, []);
             const signIn = ['needs_credentials', 'auth_failed'].includes(snapshot.state);
             let message = messages[snapshot.state] || messages.error;
@@ -224,7 +226,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             else if (!match.sites.length) parts.push(`${match.label} ${match.id} v mapě chybí`);
             else if (match.sites.length > 1) parts.push(`${match.label} ${match.id} odpovídá více vysílačům`);
         }
-        if (!cells.some(cell => cell.radio === 'nr') && /^\d+$/.test(snapshot.nr?.pci ?? '')) {
+        if (h5RadioAllowed(snapshot.mode, 'nr') && !cells.some(cell => cell.radio === 'nr') && /^\d+$/.test(snapshot.nr?.pci ?? '')) {
             parts.push(`5G PCI ${snapshot.nr.pci} bez NCI`);
         }
         display(parts.join(' · '), links, { repeat: true });
@@ -254,7 +256,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                 snapshot = await readLocalStatus();
             } else {
                 if (!session.client) {
-                    const { createDirectH5 } = await import('./h5-direct.mjs?v=12');
+                    const { createDirectH5 } = await import('./h5-direct.mjs?v=13');
                     if (current !== session) return;
                     session.client = createDirectH5({ address: session.address });
                 }
@@ -388,7 +390,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         const input = addressForm.elements.address;
         const address = input.value.trim();
         const session = current;
-        const { isPrivateH5Address } = await import('./h5-direct.mjs?v=12');
+        const { isPrivateH5Address } = await import('./h5-direct.mjs?v=13');
         if (current !== session) return;
         if (!isPrivateH5Address(address)) {
             input.setCustomValidity('Zadejte soukromou IPv4 adresu antény, například 192.168.0.1.');

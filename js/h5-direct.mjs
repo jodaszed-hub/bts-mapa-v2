@@ -65,8 +65,9 @@ export function h5CarrierRadio(type, band) {
     return lte ? 'lte' : 'nr';
 }
 
-export function h5Carriers(ca) {
+export function h5Carriers(ca, mode = '') {
     const carriers = [];
+    const singleRadio = /^(?:LTE|4G|LTE ONLY)$/i.test(mode) ? 'lte' : /^(?:SA|5G SA)$/i.test(mode) ? 'nr' : null;
     for (const group of Array.isArray(ca?.Items) ? ca.Items : []) {
         for (const cell of Array.isArray(group?.CACells) ? group.CACells : []) {
             if (!cell || typeof cell !== 'object') continue;
@@ -77,8 +78,10 @@ export function h5Carriers(ca) {
             const frequency = radioText(cell.FrequencyBandwidth);
             const frequencyBandwidth = frequency && /[1-9]/.test(frequency) ? frequency : null;
             if (band === null && arfcn === null && pci === null && frequencyBandwidth === null) continue;
+            const radio = h5CarrierRadio(type, band);
+            if (singleRadio && radio && radio !== singleRadio) continue;
             carriers.push({
-                type, band, radio: h5CarrierRadio(type, band), arfcn, pci, frequencyBandwidth,
+                type, band, radio, arfcn, pci, frequencyBandwidth,
                 rssi: number(cell.RSSI, -160, 0), rsrp: number(cell.RSRP, -160, 0),
                 rsrq: number(cell.RSRQ, -50, 10), cinr: number(cell.CINR, -50, 100)
             });
@@ -93,6 +96,9 @@ export function h5Snapshot(lte, nr, internet) {
     const lteOnly = ['LTE', '4G', 'LTE ONLY'].includes(mode);
     const sa = ['SA', '5G SA'].includes(mode);
     const nsa = ['NSA', '5G NSA'].includes(mode);
+    // The dashboard can retain the last cell of a radio that is no longer active.
+    if (sa) lte = {};
+    if (lteOnly) nr = {};
     let eci = cellId(lte.ECI, 28);
     if (eci === null) {
         const split = /^CELL ID:\s*([\da-f]{1,5})-(\d{1,3})\s+PLMN:\s*\d{5,6}$/i.exec(lte.ECGI);
@@ -101,7 +107,9 @@ export function h5Snapshot(lte, nr, internet) {
     if (eci === null && (lteOnly || nsa)) eci = cellId(internet.ECellId, 28);
     const nci = cellId(nr.NCI, 36);
     const disconnected = ['disconnected', 'disconnect', 'not connect', 'not connected'].includes(status);
-    const state = disconnected ? 'disconnected' : (status === 'connected' || eci !== null || nci !== null ? 'connected' : 'error');
+    const connecting = ['connecting', 'registering', 'searching', 'attaching'].includes(status);
+    const state = disconnected ? 'disconnected' : connecting ? 'connecting' :
+        (status === 'connected' || (!status && (eci !== null || nci !== null)) ? 'connected' : 'error');
     if (state !== 'connected') {
         return { state, operator: null, mode: null, carriers: [], lte: {}, nr: {} };
     }
@@ -230,7 +238,7 @@ export function createDirectH5({ address = '192.168.0.1' } = {}) {
             // A rejected CA read must not clear a working dashboard session.
             try {
                 const { http, body } = await authenticated(owner, '/web/v1/dashboard/radio/cainfo');
-                if (http === 200 && Number(body.code) === 200) snapshot.carriers = h5Carriers(body.data);
+                if (http === 200 && Number(body.code) === 200) snapshot.carriers = h5Carriers(body.data, snapshot.mode);
             } catch {
                 // The completed serving-cell reads are still valid.
             }
