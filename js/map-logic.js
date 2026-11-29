@@ -1,6 +1,6 @@
 import { createBtsSearch } from './bts-search.mjs?v=15';
 import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=15';
-import { setupH5Map } from './h5-map.mjs?v=15';
+import { setupH5Map } from './h5-map.mjs?v=16';
 import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=15';
 
 const operators = {

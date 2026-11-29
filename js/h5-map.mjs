@@ -1,6 +1,7 @@
 import { cellIdentity, cellTechnology } from './bts-search.mjs?v=15';
 import { h5BandSummary, h5CarrierLabel, h5SignalSummary, h5RadioAllowed, h5VisibleCarriers } from './h5-bands.mjs?v=13';
 import { setupH5LockPanel, h5ServingContext } from './h5-lock-panel.mjs?v=12';
+import { createH5PasswordManager } from './h5-passwords.mjs?v=16';
 
 function operatorKey(value) {
     const name = String(value ?? '').normalize('NFKC').toLowerCase().replace(/[ ._-]/g, '');
@@ -71,12 +72,42 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     const setup = document.getElementById('h5-setup');
     const form = document.getElementById('h5-login');
     const submit = form.querySelector('button');
+    const passwords = createH5PasswordManager();
+    const remember = document.getElementById('h5-remember');
+    const rememberRow = document.getElementById('h5-remember-row');
+    const useSaved = document.getElementById('h5-use-saved');
+    const useManual = document.getElementById('h5-use-manual');
+    const manualFields = document.getElementById('h5-manual-fields');
+    const forget = document.getElementById('h5-forget');
+    const passwordStatus = document.getElementById('h5-password-status');
     const addressForm = document.getElementById('h5-address');
     const more = document.getElementById('h5-more') || addressForm;
     let current = null;
     let timer;
     let lastView = '';
     let lastCarrierList = '';
+
+    function passwordNotice(message = '') {
+        if (!passwordStatus) return;
+        passwordStatus.textContent = message;
+        passwordStatus.hidden = !message;
+    }
+
+    function passwordControls(session) {
+        const available = Boolean(!local && passwords.supported && session?.verified && remember && useSaved);
+        const account = available ? passwords.remembered(session.address) : '';
+        const savedOnly = Boolean(account && !session.manual && useManual && manualFields);
+        form.dataset.savedAccount = String(savedOnly);
+        if (manualFields) manualFields.hidden = savedOnly;
+        if (useManual) useManual.hidden = !savedOnly;
+        if (rememberRow) rememberRow.hidden = !available;
+        if (forget) forget.hidden = !account;
+        if (useSaved) {
+            useSaved.hidden = !available;
+            useSaved.textContent = savedOnly ? 'Připojit uloženým účtem' : 'Použít uložené heslo';
+        }
+        return account;
+    }
 
     function setExpanded(expanded) {
         compact.setAttribute('aria-expanded', String(expanded));
@@ -249,6 +280,10 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
 
     function focusLogin() {
         const { username, password } = form.elements;
+        if (form.dataset.savedAccount === 'true') {
+            useSaved.focus({ preventScroll: true });
+            return;
+        }
         (username.value.trim() ? password : username).focus({ preventScroll: true });
     }
 
@@ -362,6 +397,10 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         const cell = cells[0];
         const cellLabel = cell ? (cell.radio === 'nr' ? 'NCI ' : 'ECI ') + cell.id : 'Čekám na ID buňky';
         updateSummary(snapshot, session.target?.site.name || cellLabel);
+        if (session.showPasswordIssue) {
+            if (connectedOnMobile()) setExpanded(true);
+            session.showPasswordIssue = false;
+        }
         await focusFirst(session);
         return links;
     }
@@ -375,7 +414,78 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (key !== session.focused && await showSite(target.operator, target.site, false)) session.focused = key;
     }
 
-    async function update(session, signingIn = false) {
+    async function directSignIn(session, intent) {
+        const account = passwordControls(session);
+        if (!session.formPrepared) {
+            if (account) form.elements.username.value = account;
+            if (remember) remember.checked = Boolean(account);
+            session.formPrepared = true;
+        }
+        const fromStore = intent === 'saved' || (intent === 'remembered' && Boolean(account));
+        if (intent !== 'typed' && !fromStore) {
+            display(`Přihlaste se k H5 na ${session.address}.`, [], { signIn: true });
+            if (!passwords.supported) passwordNotice('Prohlížeč může heslo doplnit přímo do formuláře.');
+            return false;
+        }
+        const username = fromStore && account && !session.manual ? account : form.elements.username.value.trim();
+        const shouldRemember = passwords.supported && remember?.checked;
+        let password;
+        passwordNotice();
+        if (fromStore) {
+            session.passwordSheet = true;
+            display('Vyberte účet ve správci hesel…');
+            try {
+                const entry = await passwords.get(username);
+                if (current !== session) return false;
+                if (!entry) {
+                    session.manual = true;
+                    passwordControls(session);
+                    display(`Přihlaste se k H5 na ${session.address}.`, [], { signIn: true });
+                    passwordNotice('Správce hesel nevrátil heslo pro zadaný účet. Můžete účet vybrat znovu nebo zadat heslo ručně.');
+                    return false;
+                }
+                password = entry.password;
+            } finally {
+                session.passwordSheet = false;
+            }
+        } else {
+            password = form.elements.password.value;
+        }
+        form.elements.password.value = '';
+        display('Přihlašuji k anténě H5…');
+        try {
+            await session.client.login(username, password);
+        } catch (error) {
+            if (current === session && fromStore && error.code === 'auth_failed') {
+                session.manual = true;
+                passwords.forget(session.address);
+                passwordControls(session);
+                passwordNotice('H5 uložené heslo odmítla. Zadejte aktuální heslo k anténě.');
+            }
+            throw error;
+        }
+        if (current !== session) return false;
+        session.signedIn = true;
+        if (shouldRemember) {
+            session.passwordSheet = true;
+            try {
+                const saved = fromStore ? passwords.remember(session.address, username) :
+                    await passwords.save(session.address, username, password, () => current === session);
+                if (current !== session) return false;
+                session.showPasswordIssue = !saved;
+                passwordNotice(saved ? 'Při dalším klepnutí na H5 se použije uložený účet.' :
+                    'Přihlášení proběhlo. Uložení účtu se nepodařilo dokončit ve správci hesel.');
+            } finally {
+                session.passwordSheet = false;
+            }
+        } else if (account) {
+            passwords.forget(session.address);
+        }
+        passwordControls(session);
+        return true;
+    }
+
+    async function update(session, intent = '') {
         if (current !== session || session.busy) return;
         session.busy = true;
         clearTimeout(timer);
@@ -395,19 +505,8 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                     session.verified = true;
                     if (current !== session) return;
                 }
-                if (signingIn) {
-                    const username = form.elements.username.value;
-                    const password = form.elements.password.value;
-                    form.elements.password.value = '';
-                    await session.client.login(username, password);
-                    if (current !== session) return;
-                    session.signedIn = true;
-                }
-                if (!session.signedIn) {
-                    display(`Přihlaste se k H5 na ${session.address}.`, [], { signIn: true });
-                    poll = false;
-                    return;
-                }
+                if (!session.signedIn && !await directSignIn(session, intent)) return;
+                if (current !== session) return;
                 snapshot = await session.client.status();
                 poll = true;
             }
@@ -429,6 +528,9 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                 session.client?.clear();
                 session.verified = false;
                 session.signedIn = false;
+                session.formPrepared = false;
+                passwordControls(null);
+                passwordNotice();
                 const detail = error.code === 'device'
                     ? `Na ${session.address} odpovědělo zařízení, které mapa nerozpoznala jako GreenPacket H5 (stejnou adresu může používat Wi-Fi router).`
                     : `Ověřte, že na ${session.address} otevřete správu GreenPacket H5 a že má mapa v prohlížeči přístup k místní síti.`;
@@ -458,6 +560,9 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         resetCellChanges(ended);
         onServingChange(null, []);
         ended?.client?.clear();
+        passwordControls(null);
+        passwordNotice();
+        if (remember) remember.checked = false;
         form.elements.username.value = form.elements.username.defaultValue;
         form.elements.password.value = '';
     }
@@ -480,18 +585,22 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         button.setAttribute('aria-expanded', 'true');
         if (focus) panel.focus({ preventScroll: true });
         display(messages.discovering);
-        update(current);
+        update(current, focus ? 'remembered' : '');
     }
-    function refreshPanel() {
-        if (!current) return start();
+    function refreshPanel(fromH5 = false) {
+        if (!current) return start(undefined, fromH5);
         // Some browsers require a user gesture for the first LAN request.
         if (current.autoProbe && current.busy && !current.verified) {
             const address = current.address;
             clearSession();
-            return start(address);
+            return start(address, fromH5);
         }
         current.autoProbe = false;
         if (!form.hidden && !current.busy) {
+            if (fromH5 && form.dataset.savedAccount === 'true' && !form.elements.password.value) {
+                update(current, 'saved');
+                return;
+            }
             focusLogin();
             return;
         }
@@ -499,7 +608,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (current.busy) return;
         refresh.disabled = true;
         display(local || current.signedIn ? 'Načítám buňku H5…' : messages.discovering);
-        update(current);
+        update(current, fromH5 ? 'remembered' : '');
     }
     function interrupted(message, offline = false) {
         if (!current || (!current.busy && !current.signedIn && (!offline || !more.hidden))) return;
@@ -515,9 +624,9 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (connectedOnMobile()) {
             setExpanded(compact.getAttribute('aria-expanded') !== 'true');
             compact.focus({ preventScroll: true });
-        } else refreshPanel();
+        } else refreshPanel(true);
     });
-    refresh.addEventListener('click', refreshPanel);
+    refresh.addEventListener('click', () => refreshPanel());
     closeButton.addEventListener('click', close);
     document.addEventListener('click', event => {
         if (!connectedOnMobile() || compact.getAttribute('aria-expanded') !== 'true') return;
@@ -557,14 +666,30 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     addressForm.elements.address.addEventListener('input', () => addressForm.elements.address.setCustomValidity(''));
     form.addEventListener('submit', event => {
         event.preventDefault();
-        if (!current || current.busy || form.hidden) return;
+        if (!current || current.busy || form.hidden || manualFields?.hidden) return;
         submit.disabled = true;
         display('Přihlašuji k anténě H5…', [], { signIn: true });
-        update(current, true);
+        update(current, 'typed');
+    });
+    useSaved?.addEventListener('click', () => {
+        if (current?.verified && !current.busy && !form.hidden) update(current, 'saved');
+    });
+    useManual?.addEventListener('click', () => {
+        if (!current?.verified || current.busy) return;
+        current.manual = true;
+        passwordControls(current);
+        focusLogin();
+    });
+    forget?.addEventListener('click', () => {
+        if (!current?.verified || current.busy && !current.signedIn || current.passwordSheet) return;
+        passwords.forget(current.address);
+        remember.checked = false;
+        passwordControls(current);
+        passwordNotice('Použití uloženého účtu je vypnuté. Heslo můžete odstranit ve správci hesel prohlížeče.');
     });
     document.addEventListener('visibilitychange', () => {
         clearTimeout(timer);
-        if (document.hidden && !local) interrupted('Čtení H5 bylo pozastaveno. Po návratu k anténě stiskněte H5.');
+        if (document.hidden && !local && !current?.passwordSheet) interrupted('Čtení H5 bylo pozastaveno. Po návratu k anténě stiskněte H5.');
         if (!document.hidden && current?.poll) update(current);
     });
     if (!local) {
