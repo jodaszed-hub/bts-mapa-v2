@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#f8faf8">
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
-    <script type="module" src="js/max6-panel.mjs?v=29"></script>
+    <script type="module" src="js/max6-panel.mjs?v=30"></script>
     <script type="module" src="js/max6-bands-ui.mjs?v=29"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/main.css?v=29">
+    <link rel="stylesheet" href="css/main.css?v=30">
     <link rel="stylesheet" href="css/map-previews.css">
     <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
 </head>
@@ -51,6 +51,10 @@
                                 <input id="max6-password" type="password" autocomplete="current-password" maxlength="512" required>
                                 <button type="submit">Přihlásit</button>
                             </form>
+                            <div id="max6-fallback">
+                                <a id="max6-firmware" href="http://192.168.0.1/" target="_blank" rel="noopener noreferrer">Otevřít správu MAX6</a>
+                                <button type="button" id="max6-retry-direct" hidden>Zkusit znovu</button>
+                            </div>
                             <noscript>Pro přihlášení v mapě zapněte JavaScript.</noscript>
                         </div>
                         <div id="max6-local" hidden>
