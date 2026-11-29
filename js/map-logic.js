@@ -1,7 +1,7 @@
-import { createBtsSearch } from './bts-search.mjs';
-import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=13';
-import { setupH5Map } from './h5-map.mjs?v=14';
-import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=12';
+import { createBtsSearch } from './bts-search.mjs?v=15';
+import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=15';
+import { setupH5Map } from './h5-map.mjs?v=15';
+import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=15';
 
 const operators = {
     o2: { name: 'O2', file: 'bts-data.json', color: '#1963ae', stroke: '#ffffff' },

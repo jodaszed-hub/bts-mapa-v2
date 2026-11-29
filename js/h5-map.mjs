@@ -1,4 +1,4 @@
-import { cellIdentity, cellTechnology } from './bts-search.mjs';
+import { cellIdentity, cellTechnology } from './bts-search.mjs?v=15';
 import { h5BandSummary, h5CarrierLabel, h5SignalSummary, h5RadioAllowed, h5VisibleCarriers } from './h5-bands.mjs?v=13';
 import { setupH5LockPanel, h5ServingContext } from './h5-lock-panel.mjs?v=12';
 
@@ -56,6 +56,13 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     const button = document.getElementById('h5-connect');
     const refresh = document.getElementById('h5-refresh');
     const panel = document.getElementById('h5-panel');
+    const compact = document.getElementById('h5-summary');
+    const compactMode = document.getElementById('h5-summary-mode');
+    const compactSite = document.getElementById('h5-summary-site');
+    const compactAction = document.getElementById('h5-summary-action');
+    const closeButton = document.getElementById('h5-close');
+    const controls = document.getElementById('h5-controls');
+    const smallScreen = window.matchMedia?.('(max-width: 650px), (max-height: 480px)');
     const status = panel.querySelector('[role=status]');
     const actions = panel.querySelector('.h5-sites');
     const carriers = document.getElementById('h5-carriers');
@@ -70,6 +77,44 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     let timer;
     let lastView = '';
     let lastCarrierList = '';
+
+    function setExpanded(expanded) {
+        compact.setAttribute('aria-expanded', String(expanded));
+        compactAction.textContent = expanded ? 'Sbalit' : 'Detail';
+        if (!expanded) controls.scrollTop = 0;
+        updateConnectButton();
+    }
+
+    function connectedOnMobile() {
+        return smallScreen?.matches && compact && !compact.hidden && !panel.hidden;
+    }
+
+    function updateConnectButton() {
+        const details = connectedOnMobile();
+        button.setAttribute('aria-controls', details ? 'h5-controls' : 'h5-panel');
+        button.setAttribute('aria-expanded', details ? compact.getAttribute('aria-expanded') : String(!panel.hidden));
+        const label = details ? 'Podrobnosti připojené antény H5' : 'Načíst připojený vysílač z H5';
+        button.setAttribute('aria-label', label);
+        button.title = label;
+    }
+
+    function updateSummary(snapshot, siteName) {
+        if (!compact) return;
+        const connected = snapshot?.state === 'connected';
+        const wasConnected = !compact.hidden;
+        if (connected !== wasConnected) {
+            compact.hidden = !connected;
+            panel.dataset.h5Connected = String(connected);
+            closeButton.textContent = connected ? 'Ukončit čtení' : 'Zavřít';
+            closeButton.setAttribute('aria-label', connected ? 'Ukončit čtení antény H5' : 'Zavřít panel antény H5');
+            setExpanded(false);
+        }
+        if (!connected) return;
+        const mode = /^(?:SA|NSA)$/.test(snapshot.mode) ? '5G ' + snapshot.mode : snapshot.mode;
+        const caption = ['H5 připojena', mode].filter(Boolean).join(' · ');
+        if (compactMode.textContent !== caption) compactMode.textContent = caption;
+        if (compactSite.textContent !== siteName) compactSite.textContent = siteName;
+    }
 
     async function localBandLock(radio, payload) {
         const route = '/api/h5/band-lock' + (payload ? '' : '?radio=' + encodeURIComponent(radio));
@@ -116,6 +161,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     });
 
     function updateCarriers(snapshot) {
+        if (snapshot?.state !== 'connected') updateSummary(null);
         if (updated) {
             updated.hidden = snapshot?.state !== 'connected';
             const readAt = updated.hidden ? null : new Date();
@@ -222,7 +268,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (!form.hidden && !wasSigningIn && (document.activeElement === panel || document.activeElement === button)) {
             focusLogin();
         } else if (form.hidden && hadFormFocus) {
-            panel.focus({ preventScroll: true });
+            (connectedOnMobile() ? compact : panel).focus({ preventScroll: true });
         }
         const linkView = JSON.stringify(links.map(link => [link.operator, link.radio, link.site.id, link.label, link.site.name]));
         if (actions.dataset.h5Links === linkView) return;
@@ -233,7 +279,10 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             select.type = 'button';
             select.textContent = `${label} · ${site.name}`;
             select.title = 'Zobrazit připojený vysílač a parametry H5';
-            select.addEventListener('click', () => showSite(operator, site, true));
+            select.addEventListener('click', () => {
+                if (connectedOnMobile()) setExpanded(false);
+                showSite(operator, site, true);
+            });
             actions.append(select);
         }
     }
@@ -264,6 +313,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         const changedRadios = updateCellChanges(session, snapshot, cells);
         const key = JSON.stringify(cells);
         if (key !== session.resolved) {
+            updateSummary(snapshot, cells.length ? 'Hledám vysílač v mapě…' : 'Čekám na ID buňky');
             lockEditor.connect(admin || !local ? session : null, [], snapshot);
             if (session.resolved) onServingChange(null, []);
             if (cells.some(cell => cell.operator)) display(parts.join(' · '), [], { repeat: true });
@@ -278,6 +328,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                 session.target = null;
                 session.focused = '';
                 onServingChange(snapshot, []);
+                updateSummary(snapshot, 'Katalog BTS se nepodařilo načíst');
                 display([...parts, 'Katalog BTS se nepodařilo načíst.'].join(' · '), [], { repeat: true });
                 return;
             }
@@ -308,6 +359,9 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         const retained = links.find(link => link.operator === session.target?.operator && link.site.id === session.target?.site.id);
         const focused = links.find(link => `${link.operator}:${link.site.id}` === session.focused);
         session.target = changedSites[0] ?? retained ?? focused ?? links[0];
+        const cell = cells[0];
+        const cellLabel = cell ? (cell.radio === 'nr' ? 'NCI ' : 'ECI ') + cell.id : 'Čekám na ID buňky';
+        updateSummary(snapshot, session.target?.site.name || cellLabel);
         await focusFirst(session);
         return links;
     }
@@ -455,11 +509,32 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         refresh.disabled = false;
         display(message, [], { fallback: true, repeat: true });
     }
-    button.addEventListener('click', refreshPanel);
+    compact?.addEventListener('click', () => setExpanded(compact.getAttribute('aria-expanded') !== 'true'));
+    smallScreen?.addEventListener('change', updateConnectButton);
+    button.addEventListener('click', () => {
+        if (connectedOnMobile()) {
+            setExpanded(compact.getAttribute('aria-expanded') !== 'true');
+            compact.focus({ preventScroll: true });
+        } else refreshPanel();
+    });
     refresh.addEventListener('click', refreshPanel);
-    document.getElementById('h5-close').addEventListener('click', close);
+    closeButton.addEventListener('click', close);
+    document.addEventListener('click', event => {
+        if (!connectedOnMobile() || compact.getAttribute('aria-expanded') !== 'true') return;
+        if (panel.contains(event.target) || button.contains(event.target)) return;
+        if (!document.getElementById('h5-lock-home').hidden) return;
+        setExpanded(false);
+    });
     document.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || !current || event.defaultPrevented) return;
+        if (connectedOnMobile()) {
+            if (compact.getAttribute('aria-expanded') === 'true' && (panel.contains(event.target) || event.target === button)) {
+                event.preventDefault();
+                setExpanded(false);
+                compact.focus({ preventScroll: true });
+            }
+            return;
+        }
         if (!panel.contains(event.target) && event.target.closest?.('input, textarea, [open]')) return;
         event.preventDefault();
         close();

@@ -158,6 +158,7 @@ function searchSites(index, query) {
 export function createBtsSearch({ input, results, clearButton, onSelectBts, onSelectCoordinates, onStats }) {
     const document = input.ownerDocument;
     const status = document.getElementById('search-status');
+    const dismiss = document.getElementById('search-dismiss');
     let index = [];
     let options = [];
     let active = -1;
@@ -195,6 +196,13 @@ export function createBtsSearch({ input, results, clearButton, onSelectBts, onSe
         results.replaceChildren();
         options = [];
     }
+
+    function returnToMap() {
+        hide();
+        document.querySelector('.maplibregl-canvas')?.focus({ preventScroll: true });
+    }
+
+    dismiss?.addEventListener('click', returnToMap);
 
     function addOption(name, details, selection) {
         const element = document.createElement('div');
@@ -249,6 +257,9 @@ export function createBtsSearch({ input, results, clearButton, onSelectBts, onSe
         const option = options[position];
         if (!option) return;
         hide();
+        if (document.activeElement === input && document.defaultView?.matchMedia('(pointer: coarse)').matches) {
+            input.blur();
+        }
         if (option.coords) {
             const { lat, lng } = option.coords;
             input.value = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
@@ -268,7 +279,10 @@ export function createBtsSearch({ input, results, clearButton, onSelectBts, onSe
     input.addEventListener('keydown', event => {
         if (event.isComposing) return;
         if (event.key === 'Escape') {
-            hide();
+            if (document.defaultView?.matchMedia('(max-width: 650px)').matches) {
+                event.preventDefault();
+                returnToMap();
+            } else hide();
             return;
         }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -294,7 +308,7 @@ export function createBtsSearch({ input, results, clearButton, onSelectBts, onSe
         clear();
         input.focus();
     });
-    const isInside = target => input === target || clearButton.contains(target) || results.contains(target);
+    const isInside = target => input === target || dismiss?.contains(target) || clearButton.contains(target) || results.contains(target);
     document.addEventListener('pointerdown', event => { if (!isInside(event.target)) hide(); });
     document.addEventListener('focusin', event => { if (!isInside(event.target)) hide(); });
 

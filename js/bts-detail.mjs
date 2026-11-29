@@ -1,4 +1,4 @@
-import { cellIdentity, cellTechnology } from './bts-search.mjs';
+import { cellIdentity, cellTechnology } from './bts-search.mjs?v=15';
 import { h5BandSummary, h5CarrierLabel, h5RadioAllowed, h5VisibleCarriers } from './h5-bands.mjs?v=13';
 
 const BAND_NAMES = {

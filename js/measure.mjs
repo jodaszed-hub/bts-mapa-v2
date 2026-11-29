@@ -21,12 +21,13 @@ export function direction(from, to) {
     return { distance, azimuth };
 }
 
-export function formatMeasurement(from, to) {
+export function formatMeasurement(from, to, compact = false) {
     const { distance, azimuth } = direction(from, to);
     const length = distance < 1000 ? `${Math.round(distance)} m` : `${distanceFormat.format(distance / 1000)} km`;
     if (azimuth === null) return length + ' · směr nelze určit';
     const compass = ['S', 'SV', 'V', 'JV', 'J', 'JZ', 'Z', 'SZ'][Math.round(azimuth / 45) % 8];
-    return `${length} · azimut ${Math.round(azimuth) % 360}° (${compass}) od zeměpisného severu`;
+    const bearing = `${Math.round(azimuth) % 360}° (${compass})`;
+    return compact ? `${length} · ${bearing}` : `${length} · azimut ${bearing} od zeměpisného severu`;
 }
 
 // Project the screen's top edge onto the horizontal plane of the Earth's
@@ -60,6 +61,9 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
     const toggle = document.getElementById('measure-btn');
     const panel = document.getElementById('measure-panel');
     const text = document.getElementById('measure-result');
+    const mobileText = document.getElementById('measure-mobile-result');
+    const options = document.getElementById('measure-options');
+    const controls = document.getElementById('measure-controls');
     const target = document.getElementById('measure-target');
     const serving = document.getElementById('measure-serving');
     const servingActions = document.getElementById('measure-serving-actions');
@@ -83,6 +87,18 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
     const arrow = document.getElementById('measure-arrow');
     const turn = document.getElementById('measure-turn');
     const mapCompass = document.getElementById('compass-btn');
+
+    function setOptions(open) {
+        if (!open && document.activeElement && controls.contains(document.activeElement) && options.getClientRects().length) {
+            options.focus({ preventScroll: true });
+        }
+        options.setAttribute('aria-expanded', String(open));
+    }
+    options.addEventListener('click', () => setOptions(options.getAttribute('aria-expanded') !== 'true'));
+    function setResult(full, short) {
+        if (text.textContent !== full) text.textContent = full;
+        if (mobileText.textContent !== short) mobileText.textContent = short;
+    }
 
     function matchesTarget(link) {
         return link.operator === state.station.operator && link.site.id === state.station.id;
@@ -181,9 +197,9 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
         }
         const { from, to, picking } = state;
         drawLine(from, to);
-        if (picking === 'from') text.textContent = 'Klikněte na místo antény (bod A) nebo použijte GPS.';
-        else if (picking === 'to') text.textContent = 'Klikněte na cílový vysílač nebo na jiné místo v mapě (bod B).';
-        else text.textContent = formatMeasurement(from, to);
+        if (picking === 'from') setResult('Klikněte na místo antény (bod A) nebo použijte GPS.', 'Klepněte na místo antény (A)');
+        else if (picking === 'to') setResult('Klikněte na cílový vysílač nebo na jiné místo v mapě (bod B).', 'Klepněte na cíl v mapě (B)');
+        else setResult(formatMeasurement(from, to), formatMeasurement(from, to, true));
         fromButton.hidden = picking === 'from';
         toButton.hidden = picking === 'to' || !from;
         if (fit && from && to) frame(heading ?? map.getBearing());
@@ -191,6 +207,7 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
 
     function start(site, { operator, origin } = {}) {
         onStart();
+        setOptions(false);
         const pos = origin ?? (state?.from ? { coords: state.from, gps: state.gps } : getPosition());
         const from = pos?.coords ?? null;
         const to = site?.coords ?? null;
@@ -201,6 +218,7 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
     }
     function pick(point, name = '', station = null) {
         if (!state?.picking) return false;
+        setOptions(false);
         if (state.picking === 'from') {
             state.from = point;
             state.gps = false;
@@ -231,19 +249,25 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
     toggle.addEventListener('click', () => state ? clear() : start());
     document.getElementById('measure-close').addEventListener('click', clear);
     fromButton.addEventListener('click', () => {
+        setOptions(false);
         state.gps = false;
         state.picking = 'from';
         render();
     });
-    toButton.addEventListener('click', () => { state.picking = 'to'; render(); });
+    toButton.addEventListener('click', () => {
+        setOptions(false);
+        state.picking = 'to';
+        render();
+    });
     gps.addEventListener('click', () => {
+        setOptions(false);
         state.gps = true;
         state.picking = 'from';
         const position = getPosition();
         if (position?.gps) fixGps(position.coords);
         else {
             render();
-            text.textContent = 'Zjišťuji polohu antény. Bod A můžete také vybrat kliknutím do mapy.';
+            setResult('Zjišťuji polohu antény. Bod A můžete také vybrat kliknutím do mapy.', 'Hledám polohu pomocí GPS…');
             if (!requestGps()) gpsError();
         }
     });
@@ -252,7 +276,7 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
         state.gps = false;
         if (state.picking === 'from') {
             render();
-            text.textContent = 'Polohu GPS se nepodařilo získat. Klikněte na místo antény (bod A).';
+            setResult('Polohu GPS se nepodařilo získat. Klikněte na místo antény (bod A).', 'GPS nedostupná. Klepněte na místo antény (A).');
         }
     }
     map.on('mousemove', ({ lngLat }) => {
@@ -272,9 +296,13 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
         }
         previewVisible = false;
     });
-    frameButton.addEventListener('click', () => frame(heading ?? map.getBearing(), false));
+    frameButton.addEventListener('click', () => {
+        setOptions(false);
+        frame(heading ?? map.getBearing(), false);
+    });
     map.on('dragstart', () => { frameOnHeading = false; });
     compass.addEventListener('click', () => {
+        setOptions(false);
         compassStartedFor = compassOn ? null : state;
         mapCompass.click();
     });
