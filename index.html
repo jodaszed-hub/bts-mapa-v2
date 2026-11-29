@@ -6,9 +6,10 @@
     <meta name="theme-color" content="#f8faf8">
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
-    <script type="module" src="js/max6-panel.mjs?v=21"></script>
+    <script type="module" src="js/max6-panel.mjs?v=23"></script>
+    <script type="module" src="js/max6-bands-ui.mjs?v=22"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/main.css?v=21">
+    <link rel="stylesheet" href="css/main.css?v=22">
     <link rel="stylesheet" href="css/map-previews.css">
     <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
 </head>
@@ -44,19 +45,36 @@
                             <button type="button" id="max6-close" aria-label="Zavřít panel MAX6" hidden>×</button>
                         </div>
                         <div id="max6-public">
-                            <p id="max6-hint">Připojte se k Wi-Fi routeru zapojeného do MAX6. Ve správě ověřte název „5G CPE Max 6“.</p>
-                            <div class="max6-actions">
-                                <a id="max6-reader-link" class="max6-action" href="http://127.0.0.1:8766/?max6=1" rel="noreferrer" hidden>Otevřít spuštěnou čtečku na tomto PC</a>
-                                <a id="max6-gateway" class="max6-action" href="http://192.168.0.1/" target="_blank" rel="noopener noreferrer" title="Výchozí adresa MAX6 · 192.168.0.1">Otevřít správu MAX6</a>
+                            <p id="max6-hint" role="status">Hledám místní čtečku MAX6…</p>
+                            <div id="max6-help" hidden>
+                                <button type="button" id="max6-retry">Zkusit znovu</button>
+                                <a href="https://github.com/jodaszed-hub/bts-mapa-v2/blob/main/scripts/MAX6.md" target="_blank" rel="noopener noreferrer">Jak připojit MAX6</a>
                             </div>
-                            <div class="max6-pc">
-                                <a href="https://github.com/jodaszed-hub/bts-mapa-v2/blob/main/scripts/MAX6.md" target="_blank" rel="noopener noreferrer">Jak spustit čtečku na Linuxu</a>
-                            </div>
+                            <noscript>Pro připojení MAX6 zapněte v prohlížeči JavaScript.</noscript>
                         </div>
                         <div id="max6-local" hidden>
                             <p id="max6-state" role="status"></p>
                             <p id="max6-site" hidden></p>
-                            <a id="max6-setup" class="max6-action" href="/max6/setup" hidden>Připojit MAX6</a>
+                            <div id="max6-login-host" hidden></div>
+                            <div id="max6-bands-host" hidden>
+                                <button id="max6-bands-toggle" type="button" aria-expanded="false" aria-controls="max6-bands-editor">Nastavit pásma</button>
+                                <section id="max6-bands-editor" aria-label="Povolená pásma MAX6" hidden>
+                                    <div id="max6-bands-controls" hidden>
+                                        <label>Síť <select id="max6-bands-radio" aria-label="Technologie MAX6"><option value="lte">4G LTE</option><option value="nr">5G NR</option></select></label>
+                                        <label>Výběr <select id="max6-bands-mode" aria-label="Režim výběru pásem MAX6">
+                                            <option value="auto">Automaticky</option><option value="band">Vlastní pásma</option><option value="protected" hidden>Pokročilé uzamčení</option>
+                                        </select></label>
+                                    </div>
+                                    <p id="max6-bands-summary" hidden></p>
+                                    <fieldset id="max6-bands-options" hidden><legend>Povolená pásma</legend><div></div></fieldset>
+                                    <p id="max6-bands-status" role="status" aria-live="polite"></p>
+                                    <div class="max6-band-actions">
+                                        <button type="button" id="max6-bands-apply" hidden>Použít změnu</button>
+                                        <button type="button" id="max6-bands-reload" hidden>Načíst znovu</button>
+                                        <button type="button" id="max6-bands-close">Zavřít výběr</button>
+                                    </div>
+                                </section>
+                            </div>
                             <details id="max6-details" hidden>
                                 <summary>Podrobnosti měření</summary>
                                 <div id="max6-lines"></div>
@@ -240,6 +258,6 @@
         </div>
     </footer>
 
-    <script type="module" src="js/map-logic.js?v=21"></script>
+    <script type="module" src="js/map-logic.js?v=23"></script>
 </body>
 </html>
