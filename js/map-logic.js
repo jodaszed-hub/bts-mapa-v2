@@ -23,7 +23,7 @@ let lastH5Reading = null;
 let lastH5ReadAt;
 let lastMax6Reading = null;
 let max6SiteId = null;
-const localMax6Map = location.hostname === '127.0.0.1' && Boolean(document.querySelector('meta[name="bts-max6-local"][content="1"]'));
+import { desktopReader, usingHotspot } from './max6-hotspot.mjs?v=25';
 let paintedServingIds = '';
 let mapDataReady = false;
 let measurement;
@@ -403,7 +403,7 @@ function syncBandLock(detail, connection) {
 }
 
 function syncMax6BandAction(detail) {
-    if (!localMax6Map) return;
+    if (!desktopReader && !usingHotspot()) return;
     const matched = detail.operator === currentOperator && detail.id === max6SiteId;
     if (matched && !detail.max6BandAction) {
         const button = document.createElement('button');

@@ -1,9 +1,7 @@
-// The public map never requests privileged settings. The local reader issues
-// a short-lived ticket tied to the exact settings and device it just read.
+import { desktopReader, usingHotspot, hotspotRpc } from './max6-hotspot.mjs?v=25';
 const byId = name => document.getElementById('max6-bands-' + name);
 const host = byId('host');
-if (host && location.hostname === '127.0.0.1' &&
-    document.querySelector('meta[name="bts-max6-local"][content="1"]')) {
+if (host && (desktopReader || usingHotspot())) {
     const toggle = byId('toggle');
     const editor = byId('editor');
     const controls = byId('controls');
@@ -130,7 +128,7 @@ if (host && location.hostname === '127.0.0.1' &&
         clearDraft();
         status.textContent = 'Načítám povolená pásma z MAX6…';
         try {
-            const response = await fetch(url, { mode: 'same-origin', redirect: 'error',
+            const response = usingHotspot() ? await hotspotRpc('bands', {}, controller.signal) : await fetch(url, { mode: 'same-origin', redirect: 'error',
                 cache: 'no-store', signal: controller.signal });
             const result = await receive(response);
             if (generation !== index || editor.hidden) return;
@@ -164,7 +162,7 @@ if (host && location.hostname === '127.0.0.1' &&
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 180000);
         try {
-            const response = await fetch(url, { method: 'POST', mode: 'same-origin', redirect: 'error',
+            const response = usingHotspot() ? await hotspotRpc('apply', body, controller.signal) : await fetch(url, { method: 'POST', mode: 'same-origin', redirect: 'error',
                 cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
                 signal: controller.signal });
             const result = await receive(response);

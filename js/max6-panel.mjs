@@ -1,3 +1,4 @@
+import { desktopReader, usingHotspot, invalidPairing, forgetHotspot, hotspotRpc, mountHotspotLogin } from './max6-hotspot.mjs?v=25';
 import { mountMax6Login } from './max6-login.mjs?v=22';
 
 // This panel also works while the basemap and the station index are loading.
@@ -15,10 +16,16 @@ function bandNames(lines) {
 
 const element = id => document.getElementById(id);
 const connection = element('max6-connection');
-const local = Boolean(document.querySelector('meta[name="bts-max6-local"][content="1"]')) &&
-    ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
-element('max6-public').hidden = local;
-element('max6-local').hidden = !local;
+const readerActive = () => desktopReader || usingHotspot();
+const handset = navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
+function showTransport() {
+    element('max6-public').hidden = readerActive();
+    element('max6-local').hidden = !readerActive();
+    element('max6-pair-pc').hidden = !desktopReader;
+    element('max6-forget').hidden = !usingHotspot();
+}
+showTransport();
 element('max6-close').hidden = false;
 
 const stateText = element('max6-state');
@@ -44,8 +51,10 @@ function localMapUrl() {
     return reader;
 }
 
-async function findReader() {
-    if (local || !connection.open) return;
+const pairHint = 'Pro připojení přes Wi-Fi naskenujte telefonem párovací QR kód z mapy na počítači.';
+
+async function findReader(checkUsb = false) {
+    if (readerActive() || !connection.open) return;
     probe?.abort();
     const controller = new AbortController();
     probe = controller;
@@ -53,8 +62,17 @@ async function findReader() {
     const help = element('max6-help');
     const reader = localMapUrl();
     element('max6-local-map').href = reader.href;
+    if (handset) {
+        element('max6-local-map').textContent = 'Místní mapa přes USB';
+        element('max6-retry').textContent = 'Vyhledat USB čtečku';
+    }
     help.hidden = true;
-    hint.textContent = 'Hledám místní čtečku MAX6…';
+    hint.textContent = invalidPairing() ? 'Neplatný párovací kód. ' + pairHint : handset ? pairHint : 'Hledám místní čtečku MAX6…';
+    if (handset && !checkUsb) {
+        probe = null;
+        help.hidden = false;
+        return;
+    }
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
         const result = await fetch(new URL('/api/max6/ready', reader), {
@@ -67,7 +85,7 @@ async function findReader() {
         location.assign(localMapUrl().href);
     } catch {
         if (probe !== controller || !connection.open) return;
-        hint.textContent = 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
+        hint.textContent = handset || invalidPairing() ? pairHint : 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
         help.hidden = false;
     } finally {
         clearTimeout(timer);
@@ -86,7 +104,8 @@ function showLogin() {
     if (removeLogin) return;
     const host = element('max6-login-host');
     host.hidden = false;
-    removeLogin = mountMax6Login(host, () => {
+    const mount = usingHotspot() ? mountHotspotLogin : mountMax6Login;
+    removeLogin = mount(host, () => {
         hideLogin();
         pause();
         tracking = true;
@@ -145,7 +164,7 @@ function render(snapshot) {
 }
 
 function visible() {
-    return local && (connection.open || tracking) && !document.hidden && !signingIn && !settingsBusy;
+    return readerActive() && (connection.open || tracking) && !document.hidden && !signingIn && !settingsBusy;
 }
 
 async function poll() {
@@ -154,15 +173,19 @@ async function poll() {
     request = controller;
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
-        const result = await fetch('/api/max6/status', {
+        const result = usingHotspot() ? await hotspotRpc('status', {}, controller.signal) : await fetch('/api/max6/status', {
             cache: 'no-store', mode: 'same-origin', redirect: 'error', signal: controller.signal,
         });
+        if (usingHotspot() && result.status === 429) return;
         if (!result.ok) throw new Error('reader');
         const snapshot = await result.json();
         if (!snapshot || typeof snapshot.state !== 'string') throw new Error('status');
         if (request === controller && visible()) render(snapshot);
-    } catch {
-        if (request === controller && visible()) render({ state: 'error' });
+    } catch (error) {
+        if (request === controller && visible()) render({ state: 'error', message: usingHotspot()
+            ? (error instanceof TypeError || error.name === 'AbortError'
+                ? 'Telefon se nespojil se čtečkou. Připojte se k Wi-Fi počítače a povolte přístup k místní síti.'
+                : error.message) : undefined });
     } finally {
         clearTimeout(timeout);
         if (request === controller) {
@@ -202,11 +225,11 @@ connection.addEventListener('toggle', () => {
             element('h5-close').click();
             element('max6-connect').focus({ preventScroll: true });
         }
-        if (local) {
+        if (readerActive()) {
             if (!tracking) stateText.textContent = 'Načítám MAX6…';
             poll();
         } else findReader();
-    } else if (local) {
+    } else if (readerActive()) {
         if (tracking) {
             details.open = false;
             if (!element('max6-bands-editor').hidden) element('max6-bands-toggle').click();
@@ -217,13 +240,19 @@ connection.addEventListener('toggle', () => {
         probe = null;
     }
 });
+element('max6-forget').addEventListener('click', () => {
+    forgetHotspot();
+    stopTracking();
+    showTransport();
+    if (connection.open) findReader();
+});
 element('max6-close').addEventListener('click', close);
 element('max6-local-map').addEventListener('click', event => {
     event.currentTarget.href = localMapUrl().href;
 });
-element('max6-retry').addEventListener('click', findReader);
+element('max6-retry').addEventListener('click', () => findReader(true));
 element('h5-connect').addEventListener('click', () => {
-    if (local && tracking) stopTracking();
+    if (readerActive() && tracking) stopTracking();
     connection.open = false;
 });
 document.addEventListener('keydown', event => {
@@ -233,7 +262,7 @@ document.addEventListener('keydown', event => {
     }
 });
 window.addEventListener('max6-site', event => {
-    if (!local || !identity) return;
+    if (!readerActive() || !identity) return;
     const result = event.detail || {};
     const labels = {
         matched: result.name ? 'BTS · ' + result.name : 'BTS je označená v mapě.',
@@ -246,7 +275,7 @@ window.addEventListener('max6-site', event => {
     site.hidden = !text;
 });
 window.addEventListener('max6-settings-busy', event => {
-    if (!local) return;
+    if (!readerActive()) return;
     settingsBusy = event.detail === true;
     if (settingsBusy) pause();
     else if (visible()) poll();
