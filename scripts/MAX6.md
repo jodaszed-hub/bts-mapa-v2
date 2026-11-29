@@ -1,6 +1,6 @@
 # MAX6 v BTSmapě
 
-Připojte se k síti antény, otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/) a klepněte na **MAX6**. Pokud se prohlížeč zeptá na přístup k místní síti, povolte ho. Do formuláře v mapě zadejte uživatelské heslo této antény. Výchozí heslo najdete na jejím štítku.
+Připojte se k Wi-Fi antény nebo jejího routeru, otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/) a klepněte na **MAX6**. Mapa se nejdříve pokusí přečíst model antény. Pokud se prohlížeč zeptá na přístup k místní síti, povolte ho. Jakmile se zobrazí **MAX6 nalezena**, zadejte uživatelské heslo do mapy. Výchozí heslo najdete na štítku antény.
 
 Přímé přihlášení z veřejné mapy vyžaduje, aby prohlížeč i firmware povolily komunikaci mapy s anténou. Po přihlášení mapa zobrazuje stav připojení a dostupné údaje o signálu, buňce a aktivních pásmech. Při jednoznačné shodě úplného 5G identifikátoru u zvoleného operátora označí vysílač červeně.
 
@@ -39,7 +39,9 @@ Mapu s připojením můžete otevřít také přímo na [místní adrese čtečk
 
 ## Telefon v zákaznické síti
 
-Připojte telefon k Wi-Fi zákazníka, ze které je MAX6 dostupná na `192.168.0.1`. Otevřete panel **MAX6** a přihlaste se v mapě. Pokud prohlížeč nebo firmware přímé spojení zablokuje nebo chcete nastavit povolená pásma, klepněte na **Použít místní čtečku**. Telefon musí mít čtečku dostupnou na `127.0.0.1:8766`.
+Na Wi-Fi zákazníka musí být z telefonu dostupná správa MAX6 na `192.168.0.1`. Pokud mapa nezíská odpověď, klepněte na **Otevřít správu MAX6**. V nové kartě ověřte, že se zobrazila MAX6, a zadejte heslo do její správy. Tam můžete pro rozšířený výběr pásem použít administrátorské heslo. Původní karta dál zobrazuje mapu a GPS.
+
+Při zkoušce s firmwarem H362-383 správa fungovala v samostatné kartě, ale prohlížeč nedostal od antény oprávnění předat její odpověď veřejné mapě. Po změně Wi-Fi nebo oprávnění prohlížeče lze dostupnost znovu ověřit tlačítkem **Zkusit znovu**. Tlačítko **Použít místní čtečku** je pro živé údaje a ovládání přímo v mapě tehdy, když je na telefonu dostupná čtečka na `127.0.0.1:8766`. Tato adresa patří telefonu samotnému.
 
 ### Volitelné propojení pro testování na PC
 
