@@ -12,6 +12,7 @@ import threading
 import time
 from urllib.parse import parse_qs
 
+import max6_band_lock as band_lock
 from max6_admin_store import Max6AdminStore
 from max6_commission import BAND_MODES, admin_band_modes, commission
 from max6_console import ConsoleError, SETUP_NOTICE, describe, find_antenna, value
@@ -20,6 +21,10 @@ from max6_session import Max6Error
 BIND = ('127.0.0.1', 8766)
 MAP = '/?max6=1'
 SETUP = '/max6/setup'
+SIGN_IN = '/max6/sign-in'
+READY = '/api/max6/ready'
+BAND_API = '/api/max6/band-lock'
+PAGES_ORIGIN = 'https://jodaszed-hub.github.io'
 ROOT = Path(__file__).resolve().parents[1]
 ASSET = re.compile(r'/(?:js/[\w-]+\.m?js|css/[\w-]+\.css|bts-data(?:-tmobile)?\.json)', re.ASCII)
 MIME = {'.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json'}
@@ -39,7 +44,10 @@ class LocalMax6:
     def __init__(self):
         self.lock = threading.RLock()
         self.tickets = {}
+        self.band_tickets = {}
         self.session = None
+        self.identity = None
+        self.user_password = None
         self.band_info = ''
         self.store = Max6AdminStore()
 
@@ -48,7 +56,10 @@ class LocalMax6:
             if self.session is not None:
                 self.session.close()
             self.session = None
+            self.identity = None
+            self.user_password = None
             self.band_info = ''
+            self.band_tickets.clear()
 
     def form(self):
         with self.lock:
@@ -77,18 +88,111 @@ class LocalMax6:
                 after, unit = verified_unit()
                 if after != identity or unit.factory_default is not False:
                     raise Max6Error('Po prvním nastavení se nepodařilo ověřit stejnou MAX6.', 'stale')
+            unit.login(password)
             band_info = ''
-            if bands:
-                admin = self.store.get()
-                if admin:
+            admin = self.store.get() if bands else None
+            if admin:
+                # Verify the label password first; a rejected password must never trigger a second login.
+                try:
                     modes = admin_band_modes(unit, password, admin)
                     band_info = f"Uzamčení při připojení · 4G {BAND_MODES[modes['lte']]} · 5G {BAND_MODES[modes['nr']]}"
-                else:
-                    band_info = 'Klíčenka neposkytla admin heslo. Pro uložení použijte v místní čtečce --ulozit-admin.'
-            unit.login(password)
+                except Max6Error as err:
+                    if err.code == 'user_rejected':
+                        unit.close()
+                        raise
+                    band_info = ('MAX6 odmítla uložené admin heslo. Stav uzamčení pásem není k dispozici.'
+                                 if err.code == 'admin_rejected' else 'Stav uzamčení pásem se nepodařilo načíst.')
+                # The native interface can invalidate the reader's existing session.
+                try:
+                    unit.get('device/signal')
+                except Max6Error as err:
+                    if err.code not in ('100003', 'device_changed'):
+                        raise
+                    unit.close()
+                    after, unit = verified_unit()
+                    if after != identity:
+                        raise Max6Error(CHANGED, 'stale')
+                    unit.login(password)
             self.session = unit
+            self.identity = identity
+            self.user_password = password
             self.band_info = band_info
             self.tickets.clear()
+
+    def _band_peer(self):
+        if self.session is None or not self.user_password:
+            raise band_lock.BandError('needs_credentials')
+        try:
+            identity, fresh = verified_unit()
+        except (ConsoleError, Max6Error, OSError):
+            self.close()
+            raise band_lock.BandError('unavailable') from None
+        if identity != self.identity or not identity[2] or fresh.factory_default is not False:
+            self.close()
+            raise band_lock.BandError('conflict', CHANGED)
+        return fresh
+
+    def _check_radio_session(self, *, after_native=False):
+        try:
+            self.session.get('device/signal')
+            return
+        except Max6Error as err:
+            if err.code == 'device_changed':
+                self.close()
+                raise band_lock.BandError('conflict', CHANGED) from None
+            if err.code != '100003':
+                raise band_lock.BandError('unavailable') from None
+        if not after_native:
+            self.close()
+            raise band_lock.BandError('needs_credentials')
+        fresh = self._band_peer()
+        self.session.close()
+        try:
+            fresh.login(self.user_password)
+        except Max6Error:
+            self.close()
+            raise band_lock.BandError('needs_credentials') from None
+        self.session = fresh
+
+    def bands(self, form=None):
+        with self.lock:
+            operation = {'kind': 'read'}
+            now = time.monotonic()
+            self.band_tickets = {k: v for k, v in self.band_tickets.items() if v[1] > now}
+            if form is not None:
+                ticket = self.band_tickets.pop(band_lock.form_nonce(form), None)
+                if not ticket or self.identity != ticket[0]:
+                    raise band_lock.BandError('conflict')
+                operation = band_lock.apply_operation(form, ticket[2])
+            self._band_peer()
+            self._check_radio_session()
+            admin = self.store.get()
+            if not admin:
+                raise band_lock.BandError('admin_missing')
+            if form is not None:
+                self.band_tickets.clear()
+                self.band_info = ''
+            try:
+                state = band_lock.native_state(self.session, self.user_password, admin, operation)
+            except band_lock.BandError as err:
+                if err.code == 'needs_credentials':
+                    self.close()
+                else:
+                    with suppress(band_lock.BandError):
+                        self._check_radio_session(after_native=True)
+                raise
+            try:
+                self._check_radio_session(after_native=True)
+            except band_lock.BandError as err:
+                if form is not None:
+                    raise band_lock.BandError(err.code, 'Uložení pásem bylo ověřeno. Znovu se připojte ke čtečce.') from None
+                raise
+            self.band_info = band_lock.summary(state)
+            if len(self.band_tickets) >= 16:
+                self.band_tickets.pop(next(iter(self.band_tickets)))
+            nonce = secrets.token_urlsafe(32)
+            self.band_tickets[nonce] = (self.identity, time.monotonic() + 600, state)
+            return {**state, 'nonce': nonce}
 
     def status(self):
         with self.lock:
@@ -129,28 +233,38 @@ class LocalMax6:
                 return {'state': 'error', 'message': str(err)}
 
 
-def setup_page(app, message=''):
+def setup_page(app, message='', *, embedded=False):
+    action = SIGN_IN if embedded else SETUP
     try:
         nonce, factory = app.form()
     except (ConsoleError, Max6Error):
-        form = '<a href="/max6/setup">Zkusit znovu</a>'
+        form = f'<a href="{action}">Zkusit znovu</a>'
         if not message:
             message = 'Připojte MAX6 k tomuto počítači přes síťový kabel nebo její Wi-Fi.'
     else:
         consent = (f'<label><input type="checkbox" name="setup" value="1" required> Zprovoznit novou MAX6</label>'
                    f'<small>{escape(SETUP_NOTICE)}</small>') if factory else ''
-        form = f"""<form method="post" action="/max6/setup"><input type="hidden" name="nonce" value="{escape(nonce)}">
-        <label for="password">Uživatelské heslo této MAX6</label><input id="password" name="password" type="password" autocomplete="off" maxlength="512" required>
-        <small>U nové antény zadejte heslo ze štítku.</small>{consent}
-        <label><input type="checkbox" name="bands" value="1"> Načíst také nastavení pásem s admin heslem z klíčenky</label>
-        <button type="submit">Připojit MAX6</button></form>"""
-    notice = f'<p role="status">{escape(message)}</p>' if message else ''
+        form = f"""<form method="post" action="{action}"><input type="hidden" name="nonce" value="{escape(nonce)}">
+        <label for="password">Uživatelské heslo této MAX6</label>
+        <input id="password" name="password" type="password" autocomplete="off" placeholder="U nové MAX6 ze štítku" maxlength="512" required>
+        {consent}<button type="submit">Připojit</button></form>"""
+    notice = f'<p role="alert">{escape(message)}</p>' if message else ''
+    heading = '' if embedded else '<h1>Připojit MAX6</h1>'
+    back = '' if embedded else f'<p><a href="{MAP}">Zpět na mapu</a></p>'
+    mode = 'embedded' if embedded else 'page'
     return f"""<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Připojit MAX6 · BTSmapa</title><style>*{{box-sizing:border-box}}body{{font:1rem/1.5 system-ui,sans-serif;color:#142b2a;background:#f2f7f4}}
-    main{{background:white;max-width:30rem;margin:5vh auto;padding:1.5rem;border:1px solid #cbd9d2;border-radius:.85rem}}
-    h1{{font-size:1.45rem;margin:0 0 1rem}}form{{display:grid;gap:.65rem}}input[type=password],button{{padding:.65rem;font:inherit;border:1px solid #657c71;border-radius:.4rem}}
-    button{{background:#116454;color:#fff;cursor:pointer}}a{{display:inline-block;margin-top:.85rem;color:#125e50}}small{{color:#42574d}}</style></head>
-    <body><main><h1>Připojit MAX6</h1>{notice}{form}<p><a href="{MAP}">Zpět na mapu</a></p></main></body></html>""".encode()
+    <title>Připojit MAX6 · BTSmapa</title><style>*{{box-sizing:border-box}}body{{margin:0;font:1rem/1.4 system-ui,sans-serif;color:#142b2a}}
+    .page{{background:#f2f7f4;padding:1rem}}.page main{{background:white;max-width:30rem;margin:4vh auto;padding:1.25rem;border:1px solid #cbd9d2;border-radius:.85rem}}
+    .embedded{{font-size:.93rem;background:transparent}}main{{display:flow-root}}h1{{font-size:1.45rem;margin:0 0 1rem}}form{{display:grid;gap:.45rem}}
+    input[type=password],button{{width:100%;padding:.6rem;font:inherit;border:1px solid #657c71;border-radius:.4rem}}
+    input[type=password]{{font-size:16px}}button{{background:#116454;color:white;cursor:pointer}}button:disabled{{opacity:.7}}
+    a{{color:#125e50}}p[role=alert]{{color:#8a3022;margin:0 0 .55rem}}small{{color:#42574d}}</style></head>
+    <body class="{mode}"><main>{heading}{notice}{form}{back}</main></body></html>""".encode()
+
+
+SIGNED_IN = ('<!doctype html><html lang="cs"><head><meta charset="utf-8">'
+             '<meta name="bts-max6-signed-in" content="1"><title>MAX6 připojena</title></head>'
+             '<body>Připojeno. Načítám údaje z MAX6.</body></html>').encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -168,17 +282,25 @@ class Handler(BaseHTTPRequestHandler):
         return ((origins == [origin] or (not origins and self.command != 'POST'))
                 and self.headers.get('Sec-Fetch-Site', 'none') in ('none', 'same-origin'))
 
-    def _headers(self, status, kind, length, *, setup=False, location=None):
+    def _headers(self, status, kind, length, *, setup=False, embedded=False, location=None, probe=False):
         self.send_response(status)
         self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(length))
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('X-Frame-Options', 'SAMEORIGIN' if embedded else 'DENY')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'same-origin')
         self.send_header('X-BTSmapa-MAX6', '1')
         if setup:
-            self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            ancestors = "'self'" if embedded else "'none'"
+            self.send_header('Content-Security-Policy', f"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors {ancestors}; base-uri 'none'")
+        if probe:
+            self.send_header('Access-Control-Allow-Origin', PAGES_ORIGIN)
+            self.send_header('Vary', 'Origin, Access-Control-Request-Method, Access-Control-Request-Private-Network')
+            if self.command == 'OPTIONS':
+                self.send_header('Access-Control-Allow-Methods', 'GET')
+                if self.headers.get_all('Access-Control-Request-Private-Network') == ['true']:
+                    self.send_header('Access-Control-Allow-Private-Network', 'true')
         if location:
             self.send_header('Location', location)
         self.end_headers()
@@ -190,18 +312,41 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
 
     def do_HEAD(self):
+        if self.path == BAND_API:
+            return self._send(405)
         self.do_GET()
+
+    def do_OPTIONS(self):
+        if (not self._host_ok() or self.path != READY
+                or self.headers.get_all('Origin') != [PAGES_ORIGIN]
+                or self.headers.get_all('Access-Control-Request-Method') != ['GET']
+                or self.headers.get('Access-Control-Request-Headers')):
+            return self._send(403)
+        return self._send(204, probe=True)
 
     def do_GET(self):
         if not self._host_ok():
             return self._send(403)
         path = self.path.partition('?')[0]
+        if self.path == READY:
+            public = self.headers.get_all('Origin') == [PAGES_ORIGIN]
+            if not public and not self._same_origin():
+                return self._send(403)
+            return self._send(200, b'{"reader":"bts-max6","inlineLogin":true}', 'application/json', probe=public)
+        if self.path == BAND_API:
+            if not self._same_origin():
+                return self._send(403)
+            return self._bands_response()
         if path == '/api/max6/status':
             if not self._same_origin():
                 return self._send(403)
             return self._send(200, json.dumps(self.server.app.status()).encode(), 'application/json')
         if self.path == SETUP:
             return self._send(200, setup_page(self.server.app), 'text/html;charset=utf-8', setup=True)
+        if self.path == SIGN_IN:
+            if not self._same_origin():
+                return self._send(403)
+            return self._send(200, setup_page(self.server.app, embedded=True), 'text/html;charset=utf-8', setup=True, embedded=True)
         if path in ('/', '/index.html'):
             page = (ROOT / 'index.html').read_text('utf-8').replace('<head>', '<head><meta name="bts-max6-local" content="1">', 1)
             return self._send(200, page.encode(), 'text/html;charset=utf-8')
@@ -216,10 +361,36 @@ class Handler(BaseHTTPRequestHandler):
                 with suppress(BrokenPipeError, ConnectionResetError):
                     shutil.copyfileobj(stream, self.wfile)
 
+    def _bands_response(self, form=None):
+        try:
+            data = self.server.app.bands(form)
+            code = 200
+        except band_lock.BandError as err:
+            code, data = err.status, {'code': err.code, 'message': str(err)}
+        return self._send(code, json.dumps(data).encode(), 'application/json')
+
+    def _post_bands(self):
+        lengths = self.headers.get_all('Content-Length', [])
+        valid = (len(self.headers.get_all('Content-Type', [])) == 1
+                 and self.headers.get_content_type() == 'application/json'
+                 and self.headers.get('Transfer-Encoding') is None and len(lengths) == 1
+                 and re.fullmatch(r'[0-9]{1,5}', lengths[0]) and 0 < int(lengths[0]) <= 16384)
+        if valid:
+            try:
+                form = band_lock.strict_json(self.rfile.read(int(lengths[0])).decode('utf-8'))
+                if isinstance(form, dict):
+                    return self._bands_response(form)
+            except (ValueError, RecursionError):
+                pass
+        err = band_lock.BandError('invalid')
+        return self._send(err.status, json.dumps({'code': err.code, 'message': str(err)}).encode(), 'application/json')
+
     def do_POST(self):
         if not self._host_ok() or not self._same_origin():
             return self._send(403)
-        if self.path != SETUP:
+        if self.path == BAND_API:
+            return self._post_bands()
+        if self.path not in (SETUP, SIGN_IN):
             return self._send(404)
         if (self.headers.get_content_type() != 'application/x-www-form-urlencoded'
                 or self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length', [])) != 1):
@@ -237,10 +408,13 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError):
             return self._send(400)
         try:
-            self.server.app.connect(form['nonce'][0], form['password'][0], 'setup' in form, 'bands' in form)
+            self.server.app.connect(form['nonce'][0], form['password'][0], 'setup' in form, True)
         except (Max6Error, ConsoleError) as err:
-            page = setup_page(self.server.app, str(err))
-            return self._send(409 if getattr(err, 'code', None) == 'stale' else 422, page, 'text/html;charset=utf-8', setup=True)
+            embedded = self.path == SIGN_IN
+            page = setup_page(self.server.app, str(err), embedded=embedded)
+            return self._send(409 if getattr(err, 'code', None) == 'stale' else 422, page, 'text/html;charset=utf-8', setup=True, embedded=embedded)
+        if self.path == SIGN_IN:
+            return self._send(200, SIGNED_IN, 'text/html;charset=utf-8', setup=True, embedded=True)
         return self._send(303, location=MAP)
 
 

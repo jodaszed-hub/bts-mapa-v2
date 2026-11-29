@@ -48,6 +48,9 @@ async function dismissSignalPrompt(page) {
 const modeNames = new Map([
     ['žádné uzamčení', 'none'],
     ['uzamčení pásma', 'band'],
+    ['zámek band', 'band'],
+    ['zámek arfcn', 'frequency'],
+    ['zámek pci', 'cell'],
     ['uzamčení frekvence', 'frequency'],
     ['uzamčení buňky', 'cell'],
 ]);
@@ -68,10 +71,22 @@ async function currentMode(page, radio) {
     if (await panel.count() !== 1) return 'unknown';
     const row = panel.locator('.commonControls:visible').filter({ has: exact(page, 'Parametry uzamčení') });
     if (await row.count() !== 1) return 'unknown';
+    const marker = row.locator('.el-select-content span[id$="_value"]:visible');
+    if (await marker.count() === 1) return modeNames.get((await marker.innerText()).trim().toLocaleLowerCase('cs')) || 'unknown';
     return selectedMode(await row.innerText());
 }
 
-async function readAdminBands(page, password, adminPassword) {
+async function enterBandPage(page, observeLoad = false) {
+    const load = observeLoad ? page.waitForResponse(r => r.url().split('?')[0] === ORIGIN + '/api/net/lock-freq' &&
+        r.request().method() === 'GET', { timeout: 10000 }).catch(() => null) : null;
+    await exact(page, 'Výběr pásma').first().click();
+    await exact(page, 'Parametry uzamčení').first().waitFor();
+    await exact(page, '4G').first().waitFor();
+    await exact(page, '5G').first().waitFor();
+    return load;
+}
+
+async function openBandSelection(page, password, adminPassword, observeLoad = false) {
     await verifyModel(page, '0');
     await submitLogin(page, password, false);
     await dismissSignalPrompt(page);
@@ -81,14 +96,15 @@ async function readAdminBands(page, password, adminPassword) {
     await exact(page, 'Nastavení systému').first().click();
     await exact(page, devMode).last().click();
     await submitLogin(page, adminPassword, true);
-    await exact(page, 'Výběr pásma').first().click();
-    await exact(page, 'Parametry uzamčení').first().waitFor();
-    await exact(page, '4G').first().waitFor();
-    await exact(page, '5G').first().waitFor();
+    return enterBandPage(page, observeLoad);
+}
+
+async function readAdminBands(page, password, adminPassword) {
+    await openBandSelection(page, password, adminPassword);
     return { lte: await currentMode(page, '4G'), nr: await currentMode(page, '5G') };
 }
 
-module.exports = { readAdminBands, selectedMode };
+module.exports = { readAdminBands, selectedMode, currentMode, openBandSelection, enterBandPage };
 if (require.main === module) {
     runLocalBrowser(readAdminBands, true).then(state => console.log(JSON.stringify(state))).catch(exitWithError);
 }

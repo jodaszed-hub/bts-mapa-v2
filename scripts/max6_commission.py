@@ -92,13 +92,13 @@ def _run_browser(session, script_name, credentials, *, capture=False):
                                     stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, timeout=90)
         except FileNotFoundError:
-            raise Max6Error(dependency_message) from None
+            raise Max6Error(dependency_message, 'dependencies') from None
         except subprocess.TimeoutExpired:
             raise Max6Error('Správa MAX6 včas neodpověděla. Zkontrolujte stav antény.') from None
     if result.returncode == 2:
-        raise Max6Error(dependency_message)
+        raise Max6Error(dependency_message, 'dependencies')
     if result.returncode == 3:
-        raise Max6Error('MAX6 odmítla uživatelské heslo.')
+        raise Max6Error('MAX6 odmítla uživatelské heslo.', 'user_rejected')
     return result
 
 

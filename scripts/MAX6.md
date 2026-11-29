@@ -1,34 +1,48 @@
-# Připojení MAX6 k BTSmapě
+# MAX6 v BTSmapě
 
-Na telefonu připojeném k Wi-Fi antény otevřete [mapu](https://jodaszed-hub.github.io/bts-mapa-v2/), klepněte na **MAX6** a otevřete správu antény. Odkaz vede na výchozí adresu `192.168.0.1`. Před zadáním hesla zkontrolujte, že se zobrazilo **5G CPE Max 6**.
+Na počítači se spuštěnou čtečkou otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/) a klikněte na **MAX6**. Pokud se prohlížeč zeptá na přístup k místní síti, povolte ho. Mapa otevře panel, kam zadáte uživatelské heslo připojené antény. U nového kusu je na štítku. Při dalším otevření panelu se použije běžící relace čtečky. Po restartu čtečky nebo výměně antény se přihlásíte znovu.
 
-## Živá měření v mapě na Linuxu
+Mapa průběžně ukazuje připojená pásma, signál a údaje, které anténa hlásí o buňce. Při jednoznačné shodě úplného 5G identifikátoru u zvoleného operátora označí vysílač červeně.
 
-1. [Stáhněte mapu se čtečkou](https://github.com/jodaszed-hub/bts-mapa-v2/archive/refs/heads/main.zip), rozbalte ji a otevřete terminál ve složce s `index.html`. Připojte počítač do sítě MAX6. Lze použít také USB síťovou kartu.
-2. Spusťte místní čtečku a nechte ji běžet.
+## Nastavení povolených pásem (band lock)
+
+1. V panelu **MAX6** klikněte na **Nastavit pásma**, případně vyberte červeně označenou BTS a klepněte na **Pásma MAX6**. Otevře se aktuální nastavení z antény.
+2. Vyberte **4G LTE** nebo **5G NR**. V režimu **Vlastní pásma** zaškrtněte pásma, která chcete povolit. Nabídku určuje firmware připojené MAX6. Režim **Automaticky** zase ponechá výběr anténě.
+3. Klikněte na **Použít změnu**. Internet může na chvíli vypadnout. Potvrzení v mapě se objeví po opětovném načtení nastavení obou sítí z antény. Při ztrátě spojení zvolte **Načíst znovu**, abyste zjistili skutečný stav.
+
+Povolený výběr platí i při přechodu na jinou BTS. Aktuálně používané frekvence uvidíte v **Podrobnostech měření**. Anténa s pokročilým zámkem kanálu, buňky nebo role nosné zobrazuje nastavení pouze pro čtení.
+
+## Příprava počítače s Linuxem
+
+1. [Stáhněte projekt](https://github.com/jodaszed-hub/bts-mapa-v2/archive/refs/heads/main.zip), rozbalte ho a otevřete terminál ve složce s `index.html`. Připojte PC k síti MAX6 na výchozí adrese `192.168.0.1`. Funguje také připojení přes USB síťovou kartu.
+2. Pro čtečku potřebujete Python 3.10 nebo novější a příkaz `ip` (balíček `iproute2`). Pro první nastavení a band lock potřebujete také Node.js 18 nebo novější, Chrome nebo Chromium a knihovnu pro ovládání správy MAX6. Nainstalujte ji jednou.
+
+   ```sh
+   npm ci --prefix scripts
+   ```
+
+3. Pro band lock uložte společné administrátorské heslo jednou do odemčené klíčenky svého uživatelského účtu. Příkaz si při ověření vyžádá také uživatelské heslo připojené antény. Čtečka používá balíček `secretstorage` (na Debianu a Ubuntu `python3-secretstorage`).
+
+   ```sh
+   python3 scripts/max6_console.py --ulozit-admin
+   ```
+
+4. Spusťte čtečku a nechte ji běžet, dokud pracujete s anténou.
 
    ```sh
    python3 scripts/max6_local.py
    ```
 
-3. V mapě pod **MAX6** otevřete místní čtečku, případně přejděte rovnou na [místní mapu MAX6](http://127.0.0.1:8766/?max6=1). Zvolte **Připojit MAX6** a zadejte uživatelské heslo tohoto kusu. U nové antény je na štítku.
+Mapu s připojením můžete otevřít také přímo na [místní adrese čtečky](http://127.0.0.1:8766/?max6=1). U nové antény vás formulář navíc požádá o potvrzení **Zprovoznit novou MAX6**. Tím přijmete podmínky výrobce a průvodce použije zadané heslo ze štítku pro další běžné přihlášení.
 
-Čtečka používá Python 3.10 nebo novější a příkaz `ip` z balíčku `iproute2`. Měření probíhá na počítači připojeném k anténě. Mapa obnovuje údaje o buňce, pásmech a signálu a červeně označí BTS, pokud najde jednoznačnou shodu úplného identifikátoru 5G buňky u zvoleného operátora.
+## Telefon s Androidem
 
-## První nastavení a rozšířený režim
+Mapu a GPS můžete používat přímo z GitHubu. Pro čtení antény a band lock potřebuje telefon spojení s místní čtečkou. Samotné připojení telefonu k Wi-Fi routeru za MAX6 toto spojení nezajišťuje.
 
-Pro první nastavení nové MAX6 a čtení režimu uzamčení pásem nainstalujte jednou na tento počítač Node.js 18 nebo novější a Chrome nebo Chromium. Knihovnu průvodce nainstalujte ze složky mapy.
-
-```sh
-npm ci --prefix scripts
-```
-
-U nové antény se v přihlašovacím formuláři objeví volba **Zprovoznit novou MAX6**. Jejím potvrzením přijmete podmínky výrobce. Zadané heslo ze štítku se použije pro další běžné přihlášení.
-
-Pro načtení režimu uzamčení 4G a 5G lze uložit společné administrátorské heslo do odemčené systémové klíčenky Linuxu. Čtečka pro tuto volbu používá Python balíček `secretstorage` (v Debianu a Ubuntu `python3-secretstorage`). Při prvním uložení si konzole vyžádá obě hesla.
+Pokud máte telefon připojený k počítači s čtečkou přes USB a autorizované ladění Androidu (ADB), můžete z počítače zpřístupnit čtečku pouze tomuto telefonu. Při jednom připojeném telefonu spusťte tento příkaz.
 
 ```sh
-python3 scripts/max6_console.py --ulozit-admin
+adb reverse tcp:8766 tcp:8766
 ```
 
-V místním formuláři pak stačí zaškrtnout čtení nastavení pásem. Uživatelské heslo zadáváte zvlášť pro každý kus.
+V prohlížeči telefonu pak otevřete [místní mapu s MAX6](http://127.0.0.1:8766/?max6=1). Po odpojení a opětovném připojení telefonu může být potřeba příkaz zopakovat.

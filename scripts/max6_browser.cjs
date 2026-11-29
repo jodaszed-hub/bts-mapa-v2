@@ -48,7 +48,7 @@ async function runLocalBrowser(action, needsAdmin = false) {
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
         await page.goto(ORIGIN, { timeout: 15000 });
-        return await action(page, password, adminPassword);
+        return await action(page, password, adminPassword, input.operation);
     } finally {
         await browser.close();
     }
