@@ -23,6 +23,7 @@ let lastH5Reading = null;
 let lastH5ReadAt;
 let lastMax6Reading = null;
 let max6SiteId = null;
+const localMax6Map = location.hostname === '127.0.0.1' && Boolean(document.querySelector('meta[name="bts-max6-local"][content="1"]'));
 let paintedServingIds = '';
 let mapDataReady = false;
 let measurement;
@@ -62,6 +63,7 @@ function updateMax6Site() {
     const match = currentOperator && matchMax6Site(lastMax6Reading, currentOperator, operatorSites);
     max6SiteId = match?.site?.id ?? null;
     paintServingSites();
+    if (popupDetail) syncMax6BandAction(popupDetail);
     if (match) window.dispatchEvent(new CustomEvent('max6-site', {
         detail: { status: match.status, name: match.site?.name }
     }));
@@ -400,6 +402,28 @@ function syncBandLock(detail, connection) {
     }
 }
 
+function syncMax6BandAction(detail) {
+    if (!localMax6Map) return;
+    const matched = detail.operator === currentOperator && detail.id === max6SiteId;
+    if (matched && !detail.max6BandAction) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Pásma MAX6';
+        button.setAttribute('aria-controls', 'max6-bands-editor');
+        button.addEventListener('click', () => {
+            if (popupDetail !== detail || detail.operator !== currentOperator || detail.id !== max6SiteId ||
+                document.getElementById('max6-bands-host').hidden) return;
+            closeBtsPopup();
+            const toggle = document.getElementById('max6-bands-toggle');
+            if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+            toggle.focus({ preventScroll: true });
+        });
+        detail.element.querySelector('.bts-more-toggle').before(button);
+        detail.max6BandAction = button;
+    }
+    if (detail.max6BandAction) detail.max6BandAction.hidden = !matched;
+}
+
 // On a small screen the detail docks above the map credits. Keep the selected
 // point in the free area above it, including when following a shared link.
 const dockedDetail = matchMedia('(max-width: 650px), (max-height: 480px)');
@@ -445,6 +469,7 @@ function showBts(site, focus = false, openSectorDetail = false) {
         .addTo(map);
     resize.observe(element);
     syncBandLock(detail, h5Connection);
+    syncMax6BandAction(detail);
 }
 
 function focusBts(site) {

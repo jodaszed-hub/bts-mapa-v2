@@ -1,3 +1,5 @@
+import { mountMax6Login } from './max6-login.mjs?v=22';
+
 // This panel also works while the basemap and the station index are loading.
 function bandNames(lines) {
     const start = lines.indexOf('Připojené frekvence');
@@ -15,15 +17,8 @@ const element = id => document.getElementById(id);
 const connection = element('max6-connection');
 const local = Boolean(document.querySelector('meta[name="bts-max6-local"][content="1"]')) &&
     ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
-const mobile = navigator.userAgentData?.mobile === true || /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 element('max6-public').hidden = local;
 element('max6-local').hidden = !local;
-element('max6-reader-link').hidden = local || mobile;
-if (!local && !mobile) {
-    element('max6-hint').textContent = 'Na počítači připojeném k MAX6 otevřete místní čtečku. V mapě ukáže živý signál a pásma.';
-    element('max6-gateway').classList.remove('max6-action');
-}
 element('max6-close').hidden = false;
 
 const stateText = element('max6-state');
@@ -34,6 +29,69 @@ let timer;
 let request;
 let identity = '';
 let previousLines = '';
+let removeLogin;
+let signingIn = false;
+let settingsBusy = false;
+let probe;
+
+async function findReader() {
+    if (local || !connection.open) return;
+    probe?.abort();
+    const controller = new AbortController();
+    probe = controller;
+    const hint = element('max6-hint');
+    const help = element('max6-help');
+    help.hidden = true;
+    hint.textContent = 'Hledám místní čtečku MAX6…';
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+        const reader = new URL('http://127.0.0.1:8766/');
+        const result = await fetch(new URL('/api/max6/ready', reader), {
+            credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
+            redirect: 'error', mode: 'cors', signal: controller.signal,
+        });
+        const ready = result.ok && await result.json();
+        if (ready?.reader !== 'bts-max6' || ready.inlineLogin !== true) throw new Error('reader');
+        if (probe !== controller || !connection.open) return;
+        reader.searchParams.set('max6', '1');
+        const operator = document.querySelector('#operator-switcher [aria-pressed="true"]')?.dataset.operator;
+        const linked = new URLSearchParams(location.search);
+        if (operator === 'o2' || operator === 'tmobile') reader.searchParams.set('operator', operator);
+        if (linked.get('operator') === operator && linked.has('bts')) reader.searchParams.set('bts', linked.get('bts'));
+        location.assign(reader.href);
+    } catch {
+        if (probe !== controller || !connection.open) return;
+        hint.textContent = 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
+        help.hidden = false;
+    } finally {
+        clearTimeout(timer);
+        if (probe === controller) probe = null;
+    }
+}
+
+function hideLogin() {
+    removeLogin?.();
+    removeLogin = null;
+    signingIn = false;
+    element('max6-login-host').hidden = true;
+}
+
+function showLogin() {
+    if (removeLogin) return;
+    const host = element('max6-login-host');
+    host.hidden = false;
+    removeLogin = mountMax6Login(host, () => {
+        hideLogin();
+        pause();
+        stateText.textContent = 'Načítám měření…';
+        poll();
+    }, busy => {
+        signingIn = busy;
+        pause();
+        if (busy) stateText.textContent = 'Připojuji MAX6…';
+        else poll();
+    });
+}
 
 function clearSite() {
     identity = '';
@@ -51,18 +109,18 @@ function render(snapshot) {
     const names = connected ? bandNames(lines) : [];
     const messages = {
         connected: ['Připojeno', ...names].join(' · '),
-        needs_credentials: 'Zadejte heslo ze štítku připojené MAX6.',
+        needs_credentials: '',
         unavailable: 'Připojte MAX6 k počítači a ověřte spojení s anténou.',
         disconnected: 'MAX6 momentálně nehlásí připojení k mobilní síti.',
         error: 'Místní čtečka neodpovídá. Další pokus proběhne automaticky.',
     };
-    const description = connected ? messages.connected : snapshot.message || messages[snapshot.state] || messages.error;
+    const description = connected ? messages.connected : snapshot.message || (messages[snapshot.state] ?? messages.error);
     if (stateText.textContent !== description) stateText.textContent = description;
     const nextIdentity = connected && snapshot.nci ? [snapshot.plmn, snapshot.nci].join('/') : '';
     if (!nextIdentity || nextIdentity !== identity) clearSite();
     identity = nextIdentity;
-    const setup = element('max6-setup');
-    setup.hidden = snapshot.state !== 'needs_credentials';
+    if (snapshot.state === 'needs_credentials') showLogin();
+    else hideLogin();
     details.hidden = lines.length === 0;
     if (details.hidden) details.open = false;
     const serialized = JSON.stringify(lines);
@@ -78,7 +136,7 @@ function render(snapshot) {
 }
 
 function visible() {
-    return local && connection.open && !document.hidden;
+    return local && connection.open && !document.hidden && !signingIn && !settingsBusy;
 }
 
 async function poll() {
@@ -128,16 +186,20 @@ connection.addEventListener('toggle', () => {
         if (local) {
             stateText.textContent = 'Načítám MAX6…';
             poll();
-        }
+        } else findReader();
     } else if (local) {
         clearSite();
         details.open = false;
         details.hidden = true;
-        element('max6-setup').hidden = true;
+        hideLogin();
         dispatch({ state: 'closed' });
+    } else {
+        probe?.abort();
+        probe = null;
     }
 });
 element('max6-close').addEventListener('click', close);
+element('max6-retry').addEventListener('click', findReader);
 element('h5-connect').addEventListener('click', () => { connection.open = false; });
 document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && connection.open) {
@@ -158,10 +220,20 @@ window.addEventListener('max6-site', event => {
     if (site.textContent !== text) site.textContent = text;
     site.hidden = !text;
 });
+window.addEventListener('max6-settings-busy', event => {
+    if (!local) return;
+    settingsBusy = event.detail === true;
+    if (settingsBusy) pause();
+    else if (visible()) poll();
+});
 document.addEventListener('visibilitychange', () => {
     pause();
     if (visible()) poll();
 });
-window.addEventListener('pagehide', pause);
+window.addEventListener('pagehide', () => {
+    pause();
+    probe?.abort();
+    probe = null;
+});
 window.addEventListener('pageshow', () => { if (visible()) poll(); });
 if (new URLSearchParams(location.search).get('max6') === '1') connection.open = true;
