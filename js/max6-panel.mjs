@@ -21,6 +21,8 @@ const form = element('max6-direct-login');
 const password = element('max6-password');
 const hint = element('max6-hint');
 const readerState = element('max6-reader-state');
+const fallback = element('max6-fallback');
+const retryDirect = element('max6-retry-direct');
 let directSession;
 let directAttempt;
 let modesRequest;
@@ -63,8 +65,45 @@ function localMapUrl() {
 
 function openPublicPanel() {
     readerState.textContent = '';
-    form.hidden = false;
+    checkDirect();
     if (!handset) findReader();
+}
+
+function directError(error) {
+    const auth = error.code === 'auth_failed';
+    form.hidden = !auth;
+    fallback.hidden = false;
+    retryDirect.hidden = auth;
+    if (error.code === 'setup') hint.textContent = 'Nová MAX6 vyžaduje první nastavení. Dokončete ho ve správě antény.';
+    else if (error.code === 'unavailable') hint.textContent = 'Mapa ze sítě MAX6 nezískala odpověď. Na Wi-Fi antény můžete otevřít její správu.';
+    else hint.textContent = error.code ? error.message : 'Přímé spojení se nepodařilo ověřit.';
+}
+
+async function checkDirect() {
+    if (directAttempt || directSession || readerActive() || !connection.open) return;
+    const controller = new AbortController();
+    directAttempt = controller;
+    form.hidden = true;
+    password.value = '';
+    fallback.hidden = false;
+    retryDirect.hidden = true;
+    hint.textContent = 'Ověřuji dostupnost MAX6…';
+    try {
+        const { probeMax6 } = await import('./max6-direct.mjs?v=29');
+        const model = await probeMax6({ signal: controller.signal });
+        if (directAttempt !== controller || !connection.open) return;
+        if (model.factoryDefault) {
+            directError({ code: 'setup' });
+        } else {
+            hint.textContent = 'MAX6 nalezena.';
+            fallback.hidden = true;
+            form.hidden = false;
+        }
+    } catch (error) {
+        if (directAttempt === controller && connection.open) directError(error);
+    } finally {
+        if (directAttempt === controller) directAttempt = null;
+    }
 }
 
 async function findReader() {
@@ -150,7 +189,7 @@ password.addEventListener('focus', cancelReaderProbe);
 password.addEventListener('input', cancelReaderProbe);
 form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (directAttempt || directSession || readerActive() || !connection.open || !password.value) return;
+    if (form.hidden || directAttempt || directSession || readerActive() || !connection.open || !password.value) return;
     cancelReaderProbe();
     const controller = new AbortController();
     directAttempt = controller;
@@ -172,9 +211,7 @@ form.addEventListener('submit', async event => {
         timer = setTimeout(poll, 3000);
     } catch (error) {
         if (directAttempt !== controller) return;
-        hint.textContent = error.code === 'unavailable'
-            ? 'Spojení s MAX6 se nezdařilo. Ověřte Wi-Fi a povolte mapě přístup k místní síti. Pokud přímé spojení není dostupné, použijte místní čtečku.'
-            : error.code ? error.message : 'Přihlášení v mapě se nepodařilo načíst. Zkuste to znovu.';
+        directError(error);
     } finally {
         if (directAttempt === controller) {
             directAttempt = null;
@@ -289,8 +326,7 @@ async function poll() {
         if (request !== controller || !visible()) return;
         if (directSession && error.code === 'session') {
             releaseDirectSession();
-            form.hidden = false;
-            hint.textContent = 'Přihlášení k MAX6 vypršelo. Zadejte heslo znovu.';
+            if (connection.open) checkDirect();
         } else if (directSession) {
             render({ state: 'error', message: 'Spojení s MAX6 bylo přerušeno. Ověřte připojení k Wi-Fi antény.' });
             modesRequest?.abort();
@@ -369,6 +405,10 @@ element('max6-forget').addEventListener('click', () => {
 });
 element('max6-close').addEventListener('click', close);
 element('max6-find-reader').addEventListener('click', findReader);
+retryDirect.addEventListener('click', () => {
+    cancelReaderProbe();
+    checkDirect();
+});
 element('h5-connect').addEventListener('click', () => {
     cancelReaderProbe();
     cancelDirectAttempt();
@@ -412,5 +452,8 @@ window.addEventListener('pagehide', () => {
     releaseDirectSession();
     hint.textContent = 'Připojte se k Wi-Fi s anténou MAX6.';
 });
-window.addEventListener('pageshow', () => { if (visible()) poll(); });
+window.addEventListener('pageshow', event => {
+    if (visible()) poll();
+    else if (event.persisted && connection.open && !readerActive()) openPublicPanel();
+});
 if (new URLSearchParams(location.search).get('max6') === '1') connection.open = true;
