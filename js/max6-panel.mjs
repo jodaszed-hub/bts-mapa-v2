@@ -35,6 +35,15 @@ let tracking = false;
 let settingsBusy = false;
 let probe;
 
+function localMapUrl() {
+    const reader = new URL('http://127.0.0.1:8766/?max6=1');
+    const operator = document.querySelector('#operator-switcher [aria-pressed="true"]')?.dataset.operator;
+    const linked = new URLSearchParams(location.search);
+    if (operator === 'o2' || operator === 'tmobile') reader.searchParams.set('operator', operator);
+    if (linked.get('operator') === operator && linked.has('bts')) reader.searchParams.set('bts', linked.get('bts'));
+    return reader;
+}
+
 async function findReader() {
     if (local || !connection.open) return;
     probe?.abort();
@@ -42,11 +51,12 @@ async function findReader() {
     probe = controller;
     const hint = element('max6-hint');
     const help = element('max6-help');
+    const reader = localMapUrl();
+    element('max6-local-map').href = reader.href;
     help.hidden = true;
     hint.textContent = 'Hledám místní čtečku MAX6…';
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
-        const reader = new URL('http://127.0.0.1:8766/');
         const result = await fetch(new URL('/api/max6/ready', reader), {
             credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
             redirect: 'error', mode: 'cors', signal: controller.signal,
@@ -54,12 +64,7 @@ async function findReader() {
         const ready = result.ok && await result.json();
         if (ready?.reader !== 'bts-max6' || ready.inlineLogin !== true) throw new Error('reader');
         if (probe !== controller || !connection.open) return;
-        reader.searchParams.set('max6', '1');
-        const operator = document.querySelector('#operator-switcher [aria-pressed="true"]')?.dataset.operator;
-        const linked = new URLSearchParams(location.search);
-        if (operator === 'o2' || operator === 'tmobile') reader.searchParams.set('operator', operator);
-        if (linked.get('operator') === operator && linked.has('bts')) reader.searchParams.set('bts', linked.get('bts'));
-        location.assign(reader.href);
+        location.assign(localMapUrl().href);
     } catch {
         if (probe !== controller || !connection.open) return;
         hint.textContent = 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
@@ -213,6 +218,9 @@ connection.addEventListener('toggle', () => {
     }
 });
 element('max6-close').addEventListener('click', close);
+element('max6-local-map').addEventListener('click', event => {
+    event.currentTarget.href = localMapUrl().href;
+});
 element('max6-retry').addEventListener('click', findReader);
 element('h5-connect').addEventListener('click', () => {
     if (local && tracking) stopTracking();
