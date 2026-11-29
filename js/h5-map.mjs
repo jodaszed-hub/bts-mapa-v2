@@ -60,6 +60,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     const actions = panel.querySelector('.h5-sites');
     const carriers = document.getElementById('h5-carriers');
     const updated = document.getElementById('h5-updated');
+    const cellChange = document.getElementById('h5-cell-change');
     const setup = document.getElementById('h5-setup');
     const form = document.getElementById('h5-login');
     const submit = form.querySelector('button');
@@ -136,6 +137,70 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         }));
     }
 
+    function resetCellChanges(session) {
+        if (session) {
+            session.cellHistory = new Map();
+            session.cellChanges = new Map();
+            session.cellNetwork = '';
+        }
+        hideCellChanges();
+    }
+
+    function hideCellChanges() {
+        if (cellChange) {
+            cellChange.hidden = true;
+            cellChange.textContent = '';
+        }
+    }
+
+    function updateCellChanges(session, snapshot, cells, matches) {
+        const changed = new Set();
+        const networkFor = cell => {
+            const plmn = String(snapshot[cell.radio]?.plmn ?? '');
+            return operatorKey(plmn) ?? cell.operator ?? (/^\d{5,6}$/.test(plmn) ? plmn : '');
+        };
+        const network = [...new Set(cells.map(networkFor).filter(Boolean))].sort().join(',');
+        if (network && session.cellNetwork && network !== session.cellNetwork) resetCellChanges(session);
+        if (network) session.cellNetwork = network;
+        session.cellHistory ??= new Map();
+        session.cellChanges ??= new Map();
+        for (const radio of ['lte', 'nr']) {
+            if (!h5RadioAllowed(snapshot.mode, radio)) {
+                session.cellHistory.delete(radio);
+                session.cellChanges.delete(radio);
+            }
+        }
+        for (const cell of cells) {
+            const network = networkFor(cell);
+            const previous = session.cellHistory.get(cell.radio);
+            const same = previous?.id === cell.id && (!previous.network || !network || previous.network === network);
+            const next = same ? previous : { id: cell.id, network, site: null };
+            if (network) next.network = network;
+            const match = matches?.find(match => match.radio === cell.radio && match.id === cell.id && match.operator === cell.operator);
+            if (match) next.site = match.sites.length === 1 ? match.sites[0] : null;
+            if (previous && !same) {
+                session.cellChanges.set(cell.radio, { previous, next, at: new Date() });
+                changed.add(cell.radio);
+            }
+            session.cellHistory.set(cell.radio, next);
+        }
+        if (!cellChange) return changed;
+        const describe = (cell, kind) => {
+            if (cell.site) return `${cell.site.name || cell.site.id} (${kind} ${cell.id})`;
+            const network = { o2: 'O2', tmobile: 'T-Mobile' }[cell.network] ?? (cell.network ? 'PLMN ' + cell.network : '');
+            return `${kind} ${cell.id}` + (network ? ` (${network})` : '');
+        };
+        const changes = [['lte', 'LTE', 'ECI'], ['nr', '5G', 'NCI']].flatMap(([radio, label, kind]) => {
+            const change = session.cellChanges.get(radio);
+            if (!change) return [];
+            return `${label} ${change.at.toLocaleTimeString('cs-CZ')}: ${describe(change.previous, kind)} → ${describe(change.next, kind)}`;
+        });
+        const message = changes.length ? 'Změna buňky · ' + changes.join(' · ') : '';
+        if (cellChange.textContent !== message) cellChange.textContent = message;
+        cellChange.hidden = !message;
+        return changed;
+    }
+
     function focusLogin() {
         const { username, password } = form.elements;
         (username.value.trim() ? password : username).focus({ preventScroll: true });
@@ -176,13 +241,16 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     async function present(session, snapshot) {
         updateCarriers(snapshot);
         if (snapshot.state !== 'connected') {
+            const waiting = ['disconnected', 'connecting'].includes(snapshot.state);
+            if (waiting) hideCellChanges();
+            else resetCellChanges(session);
             lockEditor.connect(['disconnected', 'connecting'].includes(snapshot.state) && (admin || !local) ? session : null, [], snapshot);
             onServingChange(null, []);
             const signIn = ['needs_credentials', 'auth_failed'].includes(snapshot.state);
             let message = messages[snapshot.state] || messages.error;
             if (signIn && local && !admin) message += ' Přihlášení nastavte na počítači s místní čtečkou.';
             display(message, [], { signIn, repeat: !signIn });
-            session.focused = '';
+            if (!waiting) session.focused = '';
             session.target = null;
             return;
         }
@@ -193,6 +261,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         const signal = h5SignalSummary(snapshot);
         if (signal) parts.push(signal);
         const cells = servingCells(snapshot);
+        const changedRadios = updateCellChanges(session, snapshot, cells);
         const key = JSON.stringify(cells);
         if (key !== session.resolved) {
             lockEditor.connect(admin || !local ? session : null, [], snapshot);
@@ -216,6 +285,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             session.matches = matches;
             session.resolved = key;
         }
+        updateCellChanges(session, snapshot, cells, session.matches);
         const links = session.matches.filter(match => match.sites.length === 1)
             .map(match => ({ ...match, site: match.sites[0] }));
         lockEditor.connect(admin || !local ? session : null, links, snapshot);
@@ -230,7 +300,14 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             parts.push(`5G PCI ${snapshot.nr.pci} bez NCI`);
         }
         display(parts.join(' · '), links, { repeat: true });
-        session.target = links[0];
+        const changedSites = links.filter(link => {
+            if (!changedRadios.has(link.radio)) return false;
+            const previous = session.cellChanges.get(link.radio)?.previous;
+            return !previous?.site || previous.site.id !== link.site.id || previous.network !== link.operator;
+        });
+        const retained = links.find(link => link.operator === session.target?.operator && link.site.id === session.target?.site.id);
+        const focused = links.find(link => `${link.operator}:${link.site.id}` === session.focused);
+        session.target = changedSites[0] ?? retained ?? focused ?? links[0];
         await focusFirst(session);
         return links;
     }
@@ -238,7 +315,6 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     async function focusFirst(session) {
         const target = session?.target;
         if (!target) {
-            if (session) session.focused = '';
             return;
         }
         const key = `${target.operator}:${target.site.id}`;
@@ -286,6 +362,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             if (current !== session) return;
             lockEditor.connect(null, [], null);
             updateCarriers(null);
+            resetCellChanges(session);
             onServingChange(null, []);
             session.target = null;
             session.focused = '';
@@ -324,6 +401,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         current = null;
         lockEditor.connect(null, [], null);
         updateCarriers(null);
+        resetCellChanges(ended);
         onServingChange(null, []);
         ended?.client?.clear();
         form.elements.username.value = form.elements.username.defaultValue;
@@ -340,6 +418,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     }
     function start(address = '192.168.0.1', focus = true) {
         current = sessionFor(address);
+        resetCellChanges(current);
         current.autoProbe = !local && !focus;
         submit.disabled = false;
         refresh.disabled = false;
@@ -427,5 +506,11 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     if (early === 'open' || (!early && new URLSearchParams(location.search).get('h5') === '1')) {
         start(undefined, early === 'open');
     }
-    return { mapReady: () => focusFirst(current), mountBandLock: lockEditor.mount };
+    return {
+        mapReady: ({ recenter = false } = {}) => {
+            if (recenter && current) current.focused = '';
+            return focusFirst(current);
+        },
+        mountBandLock: lockEditor.mount
+    };
 }

@@ -1,6 +1,6 @@
 import { createBtsSearch } from './bts-search.mjs';
 import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=13';
-import { setupH5Map } from './h5-map.mjs?v=13';
+import { setupH5Map } from './h5-map.mjs?v=14';
 import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=12';
 
 const operators = {
@@ -24,10 +24,16 @@ let paintedH5Ids = '';
 let mapDataReady = false;
 let measurement;
 const initialParams = new URLSearchParams(location.search);
+const followButton = document.getElementById('h5-follow');
 let followH5 = !initialParams.has('bts') && !initialParams.has('operator');
 
+function setH5Follow(enabled) {
+    followH5 = enabled;
+    followButton?.setAttribute('aria-pressed', String(enabled));
+}
+
 function pauseH5Focus() {
-    followH5 = false;
+    setH5Follow(false);
 }
 
 function connectionForSite(operator, siteId) {
@@ -53,10 +59,12 @@ const h5Map = setupH5Map({
         servingLinks = links;
         lastH5Reading = snapshot;
         lastH5ReadAt = snapshot ? Date.now() : undefined;
+        if (followButton) followButton.hidden = snapshot?.state !== 'connected';
         paintServingSites();
         measurement?.setServing?.(snapshot, links);
         if (popupDetail) {
             const connection = connectionForSite(popupDetail.operator, popupDetail.id);
+            if (connection) popupDetail.wasServing = true;
             updateBtsH5Detail(popupDetail.element, connection);
             syncBandLock(popupDetail, connection);
         }
@@ -67,21 +75,24 @@ function pickMeasurementSite(site, operator = currentOperator) {
     return measurement?.pick(site.coords, site.name, { operator, id: site.id });
 }
 async function showServingSite(operator, site, selected, useForMeasurement = true) {
-    if (selected) followH5 = true;
-    if (!mapDataReady || !followH5) return false;
-    if (measurement?.active) {
-        if (!selected) return false;
-        if (useForMeasurement && pickMeasurementSite(site, operator)) return true;
-    }
+    if (!mapDataReady || (!selected && !followH5)) return false;
+    if (selected && useForMeasurement && pickMeasurementSite(site, operator)) return true;
     if (operator !== currentOperator && !await loadBtsData(operator)) return false;
-    if (!followH5 || !connectionForSite(operator, site.id)) return false;
-    if (selected) focusBts(site);
-    else map.easeTo({ center: site.coords, zoom: 16 });
+    if (!connectionForSite(operator, site.id)) return false;
+    if (selected) {
+        focusBts(site);
+        return true;
+    }
+    if (!followH5) return false;
+    if (popupDetail?.wasServing && (popupDetail.operator !== operator || popupDetail.id !== site.id)) closeBtsPopup();
+    map.easeTo({ center: site.coords, zoom: Math.max(16, map.getZoom()) });
     return true;
 }
 document.getElementById('search-input').addEventListener('focus', pauseH5Focus);
-document.getElementById('h5-connect').addEventListener('click', () => {
-    if (!initialParams.has('bts') && !initialParams.has('operator')) followH5 = true;
+setH5Follow(followH5);
+followButton?.addEventListener('click', () => {
+    setH5Follow(!followH5);
+    if (followH5) h5Map.mapReady({ recenter: true });
 });
 
 const cuzkServices = 'https://ags.cuzk.gov.cz/arcgis1/rest/services';
@@ -213,11 +224,9 @@ function initMap() {
     }
     updateCenter();
     map.on('moveend', updateCenter);
-    for (const event of ['pointerdown', 'wheel', 'keydown']) {
-        map.getContainer().addEventListener(event, pauseH5Focus, { passive: true });
-    }
     map.getContainer().addEventListener('click', (event) => {
         if (!event.target.closest('.maplibregl-ctrl-geolocate')) return;
+        pauseH5Focus();
         gpsButtonPressed = true;
         queueMicrotask(() => { gpsButtonPressed = false; });
     }, true);
@@ -269,7 +278,10 @@ function initMap() {
                     nearestDistance = distance;
                 }
             }
-            if (nearestSite && !pickMeasurementSite(nearestSite)) showBts(nearestSite);
+            if (nearestSite && !pickMeasurementSite(nearestSite)) {
+                if (!connectionForSite(currentOperator, nearestSite.id)) pauseH5Focus();
+                showBts(nearestSite);
+            }
         });
         map.on('click', (event) => {
             if (nearestMode === 'pick') {
@@ -353,7 +365,7 @@ function showBts(site, focus = false, openSectorDetail = false) {
         operator: currentOperator, shareUrl: shareUrl.href,
         onMeasure: selected => measurement.start(selected, { operator: currentOperator, origin: nearestOrigin() }), h5Connection
     });
-    const detail = { element, operator: currentOperator, id: site.id, releaseBandLock: null };
+    const detail = { element, operator: currentOperator, id: site.id, releaseBandLock: null, wasServing: !!h5Connection };
     popupDetail = detail;
     popup = new maplibregl.Popup({ maxWidth: 'none', className: 'modern-popup' })
         .on('close', () => {
