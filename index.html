@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#f8faf8">
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
-    <script type="module" src="js/max6-panel.mjs?v=26"></script>
+    <script type="module" src="js/max6-panel.mjs?v=27"></script>
     <script type="module" src="js/max6-bands-ui.mjs?v=26"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/main.css?v=26">
+    <link rel="stylesheet" href="css/main.css?v=27">
     <link rel="stylesheet" href="css/map-previews.css">
     <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
 </head>
@@ -46,6 +46,10 @@
                         </div>
                         <div id="max6-public">
                             <p id="max6-hint" role="status">Hledám místní čtečku MAX6…</p>
+                            <div id="max6-android" hidden>
+                                <a id="max6-install-app" href="android/btsmapa-android.apk" download="btsmapa-android.apk">Stáhnout čtečku pro Android</a>
+                                <a id="max6-open-app" href="#">Otevřít nainstalovanou čtečku</a>
+                            </div>
                             <a id="max6-local-map" href="http://127.0.0.1:8766/?max6=1" rel="noreferrer">Otevřít místní mapu</a>
                             <div id="max6-help" hidden>
                                 <button type="button" id="max6-retry">Zkusit znovu</button>
