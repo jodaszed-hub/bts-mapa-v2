@@ -234,7 +234,7 @@ if (host && (desktopReader || usingHotspot())) {
         updateSave();
     });
     window.addEventListener('max6-status', event => {
-        const available = ['connected', 'disconnected'].includes(event.detail?.state);
+        const available = (desktopReader || usingHotspot()) && ['connected', 'disconnected'].includes(event.detail?.state);
         if (!available && !editor.hidden) closeEditor();
         host.hidden = !available;
     });
