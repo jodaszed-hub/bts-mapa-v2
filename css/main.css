@@ -93,6 +93,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 #max6-password { width: 100%; min-height: 42px; padding: 5px 8px; font-size: 16px; border: 1px solid var(--line); border-radius: 6px; }
 #max6-direct-login button { justify-self: start; min-height: 42px; padding: 4px 14px; border-radius: 7px; background: var(--accent); color: white; font-weight: 650; }
 #max6-direct-login button:disabled { opacity: .65; }
+#max6-fallback { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+#max6-firmware { display: inline-flex; align-items: center; min-height: 42px; padding: 4px 12px; border-radius: 7px; background: var(--accent); color: white; font-weight: 650; text-decoration: none; }
+#max6-retry-direct { min-height: 40px; background: transparent; color: var(--accent); text-decoration: underline; }
 #max6-find-reader { min-height: 40px; background: transparent; color: var(--accent); text-decoration: underline; }
 #max6-state:empty, #max6-reader-state:empty { display: none; }
 #max6-direct-settings h3 { font-size: 14px; margin: 8px 0 4px; }
