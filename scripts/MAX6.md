@@ -35,11 +35,17 @@ Povolený výběr platí i při přechodu na jinou BTS. Aktuálně používané 
 
 Mapu s připojením můžete otevřít také přímo na [místní adrese čtečky](http://127.0.0.1:8766/?max6=1). U nové antény vás formulář navíc požádá o potvrzení **Zprovoznit novou MAX6**. Tím přijmete podmínky výrobce a průvodce použije zadané heslo ze štítku pro další běžné přihlášení.
 
-## Telefon v zákaznické síti
+## Samsung nebo jiný telefon s Androidem v zákaznické síti
 
-Připojte se k Wi-Fi zákazníka a otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/). Tlačítko **MAX6** vyhledá dostupnou místní čtečku. Jakmile čtečka ověří anténu, v mapě se objeví pole pro heslo konkrétního kusu. Pokud není dostupná, můžete dál používat mapu a GPS.
+V Chromu otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/) a klepněte na **MAX6**. Při prvním použití se zobrazí odkaz na podepsanou testovací [čtečku BTSmapa pro Android](../android/btsmapa-android.apk). Nainstalujte ji a zvolte **Otevřít**. Při dalších návštěvách stejné tlačítko spustí aplikaci přímo. Aplikaci můžete otevřít také její ikonou.
 
-Otevření vlastní webové správy MAX6 přes router ověřuje síťovou dostupnost antény. Testovaný firmware H362-383 omezuje čtení svých odpovědí z veřejné stránky v prohlížeči. Samostatná čtečka pro Android zatím není součástí tohoto vydání.
+1. Připojte se k Wi-Fi zákazníka, ze které funguje správa MAX6 na `192.168.0.1`.
+2. Čtečka přes tuto Wi-Fi ověří model H362-383 a požádá o uživatelské heslo konkrétní antény. Z něj načte měření, připojená pásma a identifikátor buňky. Při jednoznačné shodě označí vysílač na mapě. U tovární antény se otevře úvodní průvodce výrobce.
+3. **Nastavit pásma** otevře místní správu firmwaru v aplikaci. Pro rozšířený režim může anténa vyžádat administrátorské heslo. Výběr a potvrzení změny probíhá v ovládacích prvcích výrobce.
+
+Anténa se může nacházet za routerem. Rozhodující je dosažitelnost její adresy správy z klientské Wi-Fi. Čtečka běží v telefonu a připojení k anténě vede přes vybranou Wi-Fi. Mapový podklad vyžaduje internet, souřadnice BTS a rozhraní jsou součástí APK. Tato Android verze čte H362-383. Režim H5 je dostupný v běžné mapě.
+
+### Volitelné propojení pro testování na PC
 
 Pro telefon již propojený přes autorizované ADB s počítačem, na kterém běží čtečka, je možné v terminálu počítače použít následující příkaz.
 
