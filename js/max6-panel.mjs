@@ -17,13 +17,6 @@ function bandNames(lines) {
 const element = id => document.getElementById(id);
 const connection = element('max6-connection');
 const readerActive = () => desktopReader || usingHotspot();
-const androidMap = location.origin === 'https://jodaszed-hub.github.io' &&
-    ['/bts-mapa-v2/', '/bts-mapa-v2/index.html'].includes(location.pathname) &&
-    (navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent));
-const installUrl = 'https://jodaszed-hub.github.io/bts-mapa-v2/?max6=1&android=setup';
-const androidIntent = 'intent://connect/#Intent;scheme=btsmapa;package=cz.btsmapa.reader;S.browser_fallback_url=' +
-    encodeURIComponent(installUrl) + ';end';
-const androidInstall = androidMap && new URLSearchParams(location.search).get('android') === 'setup';
 const handset = navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ||
     (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
 function showTransport() {
@@ -57,7 +50,21 @@ function localMapUrl() {
     return reader;
 }
 
-const unavailablePhone = 'MAX6 se z tohoto telefonu nepodařilo načíst. Mapu a polohu GPS můžete používat dál.';
+function openPublicPanel() {
+    const reader = localMapUrl();
+    element('max6-local-map').href = reader.href;
+    element('max6-local-map').hidden = handset;
+    element('max6-usb-map').href = reader.href;
+    element('max6-usb-map').hidden = !handset;
+    element('max6-phone-help').hidden = !handset;
+    element('max6-find-reader').hidden = !handset;
+    element('max6-retry').hidden = handset;
+    element('max6-connection-help').open = false;
+    element('max6-help').hidden = !handset;
+    if (handset) {
+        element('max6-hint').textContent = 'Připojte se k Wi-Fi s anténou a přihlaste se do její správy.';
+    } else findReader();
+}
 
 async function findReader() {
     if (readerActive() || !connection.open) return;
@@ -67,22 +74,8 @@ async function findReader() {
     const hint = element('max6-hint');
     const help = element('max6-help');
     const reader = localMapUrl();
-    element('max6-local-map').href = reader.href;
-    element('max6-local-map').hidden = handset;
-    element('max6-usb-map').href = reader.href;
-    element('max6-usb-map').hidden = !handset;
-    element('max6-phone-help').hidden = !handset;
-    element('max6-connection-help').open = false;
-    help.hidden = true;
-    if (androidMap) {
-        element('max6-android').hidden = false;
-        element('max6-open-app').href = androidIntent;
-        hint.textContent = androidInstall ? 'Při prvním použití nainstalujte čtečku a otevřete ji. Příště ji spustí tlačítko MAX6.' :
-            'Otevírám čtečku MAX6. Při prvním použití ji nainstalujte do telefonu.';
-        probe = null;
-        return;
-    }
-    hint.textContent = handset ? 'Připojuji MAX6…' : 'Hledám místní čtečku MAX6…';
+    help.hidden = !handset;
+    hint.textContent = 'Hledám místní čtečku MAX6…';
     const timer = setTimeout(() => controller.abort(), handset ? 4000 : 20000);
     try {
         const result = await fetch(new URL('/api/max6/ready', reader), {
@@ -95,7 +88,7 @@ async function findReader() {
         location.assign(localMapUrl().href);
     } catch {
         if (probe !== controller || !connection.open) return;
-        hint.textContent = handset ? unavailablePhone : 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
+        hint.textContent = handset ? 'Místní čtečka neodpovídá. Mapa, GPS a odkaz na správu antény jsou dál dostupné.' : 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
         help.hidden = false;
     } finally {
         clearTimeout(timer);
@@ -238,7 +231,7 @@ connection.addEventListener('toggle', () => {
         if (readerActive()) {
             if (!tracking) stateText.textContent = 'Načítám MAX6…';
             poll();
-        } else findReader();
+        } else openPublicPanel();
     } else if (readerActive()) {
         if (tracking) {
             details.open = false;
@@ -254,20 +247,14 @@ element('max6-forget').addEventListener('click', () => {
     forgetHotspot();
     stopTracking();
     showTransport();
-    if (connection.open) findReader();
-});
-element('max6-connect').addEventListener('click', event => {
-    if (!androidMap || readerActive() || connection.open || !event.isTrusted) return;
-    // Android requires a user gesture to open another app. The web fallback never relaunches on load.
-    event.preventDefault();
-    connection.open = true;
-    location.assign(androidIntent);
+    if (connection.open) openPublicPanel();
 });
 element('max6-close').addEventListener('click', close);
 for (const id of ['max6-local-map', 'max6-usb-map']) {
     element(id).addEventListener('click', event => { event.currentTarget.href = localMapUrl().href; });
 }
 element('max6-retry').addEventListener('click', findReader);
+element('max6-find-reader').addEventListener('click', findReader);
 element('h5-connect').addEventListener('click', () => {
     if (readerActive() && tracking) stopTracking();
     connection.open = false;
