@@ -31,6 +31,7 @@ let identity = '';
 let previousLines = '';
 let removeLogin;
 let signingIn = false;
+let tracking = false;
 let settingsBusy = false;
 let probe;
 
@@ -83,6 +84,7 @@ function showLogin() {
     removeLogin = mountMax6Login(host, () => {
         hideLogin();
         pause();
+        tracking = true;
         stateText.textContent = 'Načítám měření…';
         poll();
     }, busy => {
@@ -105,6 +107,8 @@ function dispatch(snapshot) {
 
 function render(snapshot) {
     const connected = snapshot.state === 'connected';
+    if (connected || snapshot.state === 'disconnected') tracking = true;
+    else if (snapshot.state === 'needs_credentials' || snapshot.state === 'unavailable') tracking = false;
     const lines = Array.isArray(snapshot.lines) ? snapshot.lines.filter(line => typeof line === 'string') : [];
     const names = connected ? bandNames(lines) : [];
     const messages = {
@@ -119,7 +123,7 @@ function render(snapshot) {
     const nextIdentity = connected && snapshot.nci ? [snapshot.plmn, snapshot.nci].join('/') : '';
     if (!nextIdentity || nextIdentity !== identity) clearSite();
     identity = nextIdentity;
-    if (snapshot.state === 'needs_credentials') showLogin();
+    if (snapshot.state === 'needs_credentials' && connection.open) showLogin();
     else hideLogin();
     details.hidden = lines.length === 0;
     if (details.hidden) details.open = false;
@@ -136,7 +140,7 @@ function render(snapshot) {
 }
 
 function visible() {
-    return local && connection.open && !document.hidden && !signingIn && !settingsBusy;
+    return local && (connection.open || tracking) && !document.hidden && !signingIn && !settingsBusy;
 }
 
 async function poll() {
@@ -174,6 +178,16 @@ function close() {
     element('max6-connect').focus({ preventScroll: true });
 }
 
+function stopTracking() {
+    tracking = false;
+    pause();
+    clearSite();
+    hideLogin();
+    details.open = false;
+    details.hidden = true;
+    dispatch({ state: 'closed' });
+}
+
 connection.addEventListener('toggle', () => {
     element('max6-connect').setAttribute('aria-expanded', String(connection.open));
     pause();
@@ -184,15 +198,15 @@ connection.addEventListener('toggle', () => {
             element('max6-connect').focus({ preventScroll: true });
         }
         if (local) {
-            stateText.textContent = 'Načítám MAX6…';
+            if (!tracking) stateText.textContent = 'Načítám MAX6…';
             poll();
         } else findReader();
     } else if (local) {
-        clearSite();
-        details.open = false;
-        details.hidden = true;
-        hideLogin();
-        dispatch({ state: 'closed' });
+        if (tracking) {
+            details.open = false;
+            if (!element('max6-bands-editor').hidden) element('max6-bands-toggle').click();
+            poll();
+        } else stopTracking();
     } else {
         probe?.abort();
         probe = null;
@@ -200,7 +214,10 @@ connection.addEventListener('toggle', () => {
 });
 element('max6-close').addEventListener('click', close);
 element('max6-retry').addEventListener('click', findReader);
-element('h5-connect').addEventListener('click', () => { connection.open = false; });
+element('h5-connect').addEventListener('click', () => {
+    if (local && tracking) stopTracking();
+    connection.open = false;
+});
 document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && connection.open) {
         event.preventDefault();
@@ -208,7 +225,7 @@ document.addEventListener('keydown', event => {
     }
 });
 window.addEventListener('max6-site', event => {
-    if (!local || !connection.open || !identity) return;
+    if (!local || !identity) return;
     const result = event.detail || {};
     const labels = {
         matched: result.name ? 'BTS · ' + result.name : 'BTS je označená v mapě.',

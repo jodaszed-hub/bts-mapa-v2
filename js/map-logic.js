@@ -414,6 +414,7 @@ function syncMax6BandAction(detail) {
             if (popupDetail !== detail || detail.operator !== currentOperator || detail.id !== max6SiteId ||
                 document.getElementById('max6-bands-host').hidden) return;
             closeBtsPopup();
+            document.getElementById('max6-connection').open = true;
             const toggle = document.getElementById('max6-bands-toggle');
             if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
             toggle.focus({ preventScroll: true });
