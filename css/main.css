@@ -89,6 +89,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 #max6-login-host form { display: grid; gap: 7px; margin-block: 5px; }
 #max6-login-host form input[type=password] { display: block; width: 100%; padding: 7px; font-size: 16px; margin-top: 3px; }
 #max6-login-host form button { justify-self: start; }
+#max6-android:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-block: 6px; }
 #max6-state:empty { display: none; }
 #max6-panel a { color: var(--accent); }
 #max6-panel a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
