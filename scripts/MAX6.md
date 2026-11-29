@@ -35,14 +35,30 @@ Povolený výběr platí i při přechodu na jinou BTS. Aktuálně používané 
 
 Mapu s připojením můžete otevřít také přímo na [místní adrese čtečky](http://127.0.0.1:8766/?max6=1). U nové antény vás formulář navíc požádá o potvrzení **Zprovoznit novou MAX6**. Tím přijmete podmínky výrobce a průvodce použije zadané heslo ze štítku pro další běžné přihlášení.
 
-## Telefon s Androidem
+## Telefon s Androidem přes Wi-Fi počítače
 
-Mapu a GPS můžete používat přímo z GitHubu. Pro čtení antény a band lock potřebuje telefon spojení s místní čtečkou. Samotné připojení telefonu k Wi-Fi routeru za MAX6 toto spojení nezajišťuje.
+1. Připojte telefon k hotspotu počítače, na kterém běží čtečka a který má přístup k MAX6.
+2. Na počítači otevřete **MAX6 → Připojit telefon přes Wi-Fi**. Telefonem naskenujte QR kód z obrazovky počítače a odkaz otevřete v Chromu. Pokud se Chrome zeptá na přístup k místní síti, povolte ho.
+3. Mapa na telefonu použije běžící spojení čtečky. Pokud je potřeba přihlášení, zobrazí se pole pro heslo ze štítku. V nabídce **Nastavit pásma** najdete stejný výběr 4G a 5G jako na počítači. Mapa i GPS zůstávají na veřejné HTTPS adrese.
 
-Pokud máte telefon připojený k počítači s čtečkou přes USB a autorizované ladění Androidu (ADB), můžete z počítače zpřístupnit čtečku pouze tomuto telefonu. Při jednom připojeném telefonu spusťte tento příkaz.
+QR kód uděluje přístup k měření a změně povolených pásem. Snímejte ho vlastním telefonem. Spárování přežije obnovení téže karty. Volba **Odpojit telefon** ho z karty odstraní.
+
+### První spuštění hotspotu na počítači
+
+Spusťte běžnou čtečku podle návodu výše. Pro mobilní propojení je na Linuxu potřeba také `python3-cryptography` a `libqrencode4` (názvy balíčků v Debianu a Ubuntu). Ve druhém terminálu spusťte službu s názvem Wi-Fi rozhraní a adresou, kterou na něm má počítač. Pro hotspot `BTS-H5-test` vypadá příkaz takto.
+
+```sh
+python3 scripts/max6_hotspot.py --interface wlo1 --address 10.42.31.1
+```
+
+Čtečka pro telefon přijímá šifrované požadavky pouze přes zvolené rozhraní na TCP portu 8767. Párovací stránka na portu 8768 se otevírá pouze na počítači. Pokud má hotspot firewall, povolte příchozí TCP 8767 pouze z jeho místní podsítě na jeho adrese. Telefon, který má izolovaný přístup pouze k internetu, musí nejprve získat místní přístup k počítači.
+
+### Alternativa přes USB
+
+Pokud je již v Androidu autorizované ladění přes ADB, připojte telefon k počítači s čtečkou a při jediném připojeném telefonu spusťte následující příkaz.
 
 ```sh
 adb reverse tcp:8766 tcp:8766
 ```
 
-V prohlížeči telefonu pak otevřete [místní mapu s MAX6](http://127.0.0.1:8766/?max6=1). Po odpojení a opětovném připojení telefonu může být potřeba příkaz zopakovat.
+V telefonu otevřete [místní mapu s MAX6](http://127.0.0.1:8766/?max6=1). Přesměrování může být nutné po odpojení kabelu zopakovat.
