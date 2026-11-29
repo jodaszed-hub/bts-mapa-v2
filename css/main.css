@@ -189,6 +189,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 .h5-heading [role=status] { flex: 1; overflow-wrap: anywhere; }
 #h5-close { align-self: flex-start; flex-shrink: 0; padding: 4px 8px; min-height: 32px; background: transparent; color: var(--accent); font-size: 13px; text-decoration: underline; }
 .h5-sites { display: contents; }
+#h5-cell-change { flex-basis: 100%; margin: 0; color: var(--accent); font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 #h5-carriers { width: 100%; min-width: 0; }
 #h5-carriers summary { padding-block: 5px; cursor: pointer; font-weight: 600; }
 #h5-more summary { cursor: pointer; padding-block: 6px; }
@@ -211,8 +212,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 .h5-panel form input { display: block; width: 100%; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--line); font-size: 16px; }
 .h5-panel form button { min-height: 34px; padding: 5px 11px; border-radius: 6px; background: var(--accent); color: white; }
 #h5-login button:disabled { opacity: .65; }
-#h5-lock-open { min-height: 36px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--accent); font-weight: 650; font-size: 14px; }
+#h5-lock-open, #h5-follow { min-height: 36px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--accent); font-weight: 650; font-size: 14px; }
 #h5-lock-open[aria-expanded="true"] { background: var(--tint); border-color: var(--accent); }
+#h5-follow[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: white; }
 #h5-lock-home { flex-basis: 100%; max-width: 540px; }
 .h5-panel:has(#h5-lock-home:not([hidden])) { max-height: min(58dvh, 500px); }
 .h5-lock-editor { margin: 6px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; text-align: left; }
