@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#f8faf8">
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
-    <script type="module" src="js/max6-panel.mjs?v=27"></script>
+    <script type="module" src="js/max6-panel.mjs?v=28"></script>
     <script type="module" src="js/max6-bands-ui.mjs?v=26"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/main.css?v=27">
+    <link rel="stylesheet" href="css/main.css?v=28">
     <link rel="stylesheet" href="css/map-previews.css">
     <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
 </head>
@@ -45,21 +45,19 @@
                             <button type="button" id="max6-close" aria-label="Zavřít panel MAX6" hidden>×</button>
                         </div>
                         <div id="max6-public">
-                            <p id="max6-hint" role="status">Hledám místní čtečku MAX6…</p>
-                            <div id="max6-android" hidden>
-                                <a id="max6-install-app" href="android/btsmapa-android.apk" download="btsmapa-android.apk">Stáhnout čtečku pro Android</a>
-                                <a id="max6-open-app" href="#">Otevřít nainstalovanou čtečku</a>
-                            </div>
-                            <a id="max6-local-map" href="http://127.0.0.1:8766/?max6=1" rel="noreferrer">Otevřít místní mapu</a>
+                            <p id="max6-hint" role="status">Připojte se k Wi-Fi s anténou a přihlaste se do její správy.</p>
+                            <a id="max6-firmware" href="http://192.168.0.1/" target="_blank" rel="noopener noreferrer">Otevřít správu MAX6 · 192.168.0.1</a>
+                            <a id="max6-local-map" href="http://127.0.0.1:8766/?max6=1" rel="noreferrer" hidden>Otevřít místní mapu</a>
                             <div id="max6-help" hidden>
                                 <button type="button" id="max6-retry">Zkusit znovu</button>
-                                <details id="max6-connection-help"><summary>Nápověda</summary>
-                                    <p id="max6-phone-help" hidden>Pokud už používáte místní čtečku v telefonu nebo propojení přes USB, můžete její mapu otevřít přímo.</p>
+                                <details id="max6-connection-help"><summary>Živé údaje v mapě</summary>
+                                    <p id="max6-phone-help" hidden>Pro zobrazení buňky a pásem přímo v mapě je potřeba spojení s místní čtečkou.</p>
+                                    <button type="button" id="max6-find-reader" hidden>Vyhledat místní čtečku</button>
                                     <a id="max6-usb-map" href="http://127.0.0.1:8766/?max6=1" rel="noreferrer" hidden>Místní mapa přes USB</a>
                                     <a href="https://github.com/jodaszed-hub/bts-mapa-v2/blob/main/scripts/MAX6.md" target="_blank" rel="noopener noreferrer">Jak připojit MAX6</a>
                                 </details>
                             </div>
-                            <noscript>Pro připojení MAX6 zapněte v prohlížeči JavaScript.</noscript>
+                            <noscript>Pro živé údaje v mapě zapněte JavaScript.</noscript>
                         </div>
                         <div id="max6-local" hidden>
                             <p id="max6-state" role="status"></p>
