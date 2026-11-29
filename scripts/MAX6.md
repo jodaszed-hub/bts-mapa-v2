@@ -1,12 +1,14 @@
 # MAX6 v BTSmapě
 
-Na počítači se spuštěnou čtečkou otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/) a klikněte na **MAX6**. Pokud se prohlížeč zeptá na přístup k místní síti, povolte ho. Mapa otevře panel, kam zadáte uživatelské heslo připojené antény. U nového kusu je na štítku. Při dalším otevření panelu se použije běžící relace čtečky. Po restartu čtečky nebo výměně antény se přihlásíte znovu.
+Připojte se k síti antény, otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/) a klepněte na **MAX6**. Pokud se prohlížeč zeptá na přístup k místní síti, povolte ho. Do formuláře v mapě zadejte uživatelské heslo této antény. Výchozí heslo najdete na jejím štítku.
 
-Mapa průběžně ukazuje připojená pásma, signál a údaje, které anténa hlásí o buňce. Při jednoznačné shodě úplného 5G identifikátoru u zvoleného operátora označí vysílač červeně.
+Přímé přihlášení z veřejné mapy vyžaduje, aby prohlížeč i firmware povolily komunikaci mapy s anténou. Po přihlášení mapa zobrazuje stav připojení a dostupné údaje o signálu, buňce a aktivních pásmech. Při jednoznačné shodě úplného 5G identifikátoru u zvoleného operátora označí vysílač červeně.
 
 ## Nastavení povolených pásem (band lock)
 
-1. V panelu **MAX6** klikněte na **Nastavit pásma**, případně vyberte červeně označenou BTS a klepněte na **Pásma MAX6**. Otevře se aktuální nastavení z antény.
+Po přímém přihlášení mapa zobrazí také režim výběru pásem pro 4G a 5G (automatický nebo uzamčený), pokud firmware povolí přihlášenému účtu jeho přečtení.
+
+1. Pro změnu povolených pásem použijte místní čtečku s uloženým administrátorským heslem (příprava níže). Po přihlášení přes čtečku se nastavení pásem otevře automaticky. Později ho můžete znovu otevřít tlačítkem **Nastavit pásma** nebo z červeně označené BTS přes **Pásma MAX6**.
 2. Vyberte **4G LTE** nebo **5G NR**. V režimu **Vlastní pásma** zaškrtněte pásma, která chcete povolit. Nabídku určuje firmware připojené MAX6. Režim **Automaticky** zase ponechá výběr anténě.
 3. Klikněte na **Použít změnu**. Internet může na chvíli vypadnout. Potvrzení v mapě se objeví po opětovném načtení nastavení obou sítí z antény. Při ztrátě spojení zvolte **Načíst znovu**, abyste zjistili skutečný stav.
 
@@ -37,9 +39,7 @@ Mapu s připojením můžete otevřít také přímo na [místní adrese čtečk
 
 ## Telefon v zákaznické síti
 
-Připojte telefon k Wi-Fi zákazníka, otevřete [BTSmapu](https://jodaszed-hub.github.io/bts-mapa-v2/) a klepněte na **MAX6 → Otevřít správu MAX6**. Prohlížeč otevře výchozí adresu antény `192.168.0.1` v samostatné kartě. Až uvidíte přihlašovací obrazovku MAX6, zadejte heslo konkrétní antény. U nového kusu je na štítku. Rozšířená nastavení včetně výběru povolených pásem mohou vyžádat také administrátorské heslo.
-
-Mapa a GPS fungují v původní kartě. Pro automatické zobrazení buňky a připojených pásem v mapě je potřeba dostupná místní čtečka. Pokud máte na telefonu již dostupnou čtečku na `127.0.0.1:8766`, klepněte na **Živé údaje v mapě → Vyhledat místní čtečku**. Odkaz do správy antény otevře samostatné rozhraní výrobce. Údaje z této karty se do mapy nepřenášejí.
+Připojte telefon k Wi-Fi zákazníka, ze které je MAX6 dostupná na `192.168.0.1`. Otevřete panel **MAX6** a přihlaste se v mapě. Pokud prohlížeč nebo firmware přímé spojení zablokuje nebo chcete nastavit povolená pásma, klepněte na **Použít místní čtečku**. Telefon musí mít čtečku dostupnou na `127.0.0.1:8766`.
 
 ### Volitelné propojení pro testování na PC
 
@@ -49,4 +49,4 @@ Pro telefon již propojený přes autorizované ADB s počítačem, na kterém b
 adb reverse tcp:8766 tcp:8766
 ```
 
-Po přesměrování zvolte v mobilní mapě **MAX6 → Živé údaje v mapě → Vyhledat místní čtečku**.
+Po přesměrování zvolte v mobilní mapě **MAX6 → Použít místní čtečku**.

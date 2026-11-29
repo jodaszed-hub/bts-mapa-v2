@@ -17,11 +17,22 @@ function bandNames(lines) {
 const element = id => document.getElementById(id);
 const connection = element('max6-connection');
 const readerActive = () => desktopReader || usingHotspot();
+const form = element('max6-direct-login');
+const password = element('max6-password');
+const hint = element('max6-hint');
+const readerState = element('max6-reader-state');
+let directSession;
+let directAttempt;
+let modesRequest;
+let modesNeedRefresh = false;
+let openSettingsAfterLogin = false;
 const handset = navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ||
     (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
 function showTransport() {
-    element('max6-public').hidden = readerActive();
-    element('max6-local').hidden = !readerActive();
+    element('max6-public').hidden = Boolean(readerActive() || directSession);
+    element('max6-local').hidden = !readerActive() && !directSession;
+    element('max6-reader-option').hidden = readerActive();
+    element('max6-direct-settings').hidden = !directSession;
     element('max6-forget').hidden = !usingHotspot();
 }
 showTransport();
@@ -51,19 +62,9 @@ function localMapUrl() {
 }
 
 function openPublicPanel() {
-    const reader = localMapUrl();
-    element('max6-local-map').href = reader.href;
-    element('max6-local-map').hidden = handset;
-    element('max6-usb-map').href = reader.href;
-    element('max6-usb-map').hidden = !handset;
-    element('max6-phone-help').hidden = !handset;
-    element('max6-find-reader').hidden = !handset;
-    element('max6-retry').hidden = handset;
-    element('max6-connection-help').open = false;
-    element('max6-help').hidden = !handset;
-    if (handset) {
-        element('max6-hint').textContent = 'Připojte se k Wi-Fi s anténou a přihlaste se do její správy.';
-    } else findReader();
+    readerState.textContent = '';
+    form.hidden = false;
+    if (!handset) findReader();
 }
 
 async function findReader() {
@@ -71,11 +72,8 @@ async function findReader() {
     probe?.abort();
     const controller = new AbortController();
     probe = controller;
-    const hint = element('max6-hint');
-    const help = element('max6-help');
     const reader = localMapUrl();
-    help.hidden = !handset;
-    hint.textContent = 'Hledám místní čtečku MAX6…';
+    readerState.textContent = 'Hledám místní čtečku MAX6…';
     const timer = setTimeout(() => controller.abort(), handset ? 4000 : 20000);
     try {
         const result = await fetch(new URL('/api/max6/ready', reader), {
@@ -85,16 +83,105 @@ async function findReader() {
         const ready = result.ok && await result.json();
         if (ready?.reader !== 'bts-max6' || ready.inlineLogin !== true) throw new Error('reader');
         if (probe !== controller || !connection.open) return;
+        cancelDirectAttempt();
+        await releaseDirectSession();
+        if (probe !== controller || !connection.open) return;
         location.assign(localMapUrl().href);
     } catch {
         if (probe !== controller || !connection.open) return;
-        hint.textContent = handset ? 'Místní čtečka neodpovídá. Mapa, GPS a odkaz na správu antény jsou dál dostupné.' : 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
-        help.hidden = false;
+        readerState.textContent = 'Místní čtečka neodpovídá. Ověřte, že běží na tomto zařízení.';
     } finally {
         clearTimeout(timer);
         if (probe === controller) probe = null;
     }
 }
+
+function cancelReaderProbe() {
+    probe?.abort();
+    probe = null;
+    readerState.textContent = '';
+}
+
+function cancelDirectAttempt() {
+    directAttempt?.abort();
+    directAttempt = null;
+    password.value = '';
+    form.querySelector('button').disabled = false;
+}
+
+async function logout(session) {
+    try { await session.logout(); } catch { /* The antenna may already be offline. */ }
+}
+
+async function releaseDirectSession() {
+    const previous = directSession;
+    directSession = null;
+    modesRequest?.abort();
+    modesRequest = null;
+    modesNeedRefresh = false;
+    element('max6-direct-modes').textContent = '';
+    showTransport();
+    if (previous) {
+        stopTracking();
+        await logout(previous);
+    }
+}
+
+async function readDirectModes(session) {
+    const controller = new AbortController();
+    modesRequest?.abort();
+    modesRequest = controller;
+    modesNeedRefresh = false;
+    const modes = element('max6-direct-modes');
+    modes.textContent = 'Načítám nastavení z antény…';
+    try {
+        const result = await session.bandModes({ signal: controller.signal });
+        if (modesRequest !== controller) return;
+        const label = mode => mode === 'auto' ? 'automatický výběr' : 'uzamčení zapnuté';
+        modes.textContent = '4G LTE · ' + label(result.lte) + ' / 5G NR · ' + label(result.nr);
+    } catch {
+        if (modesRequest === controller) modes.textContent = 'Nastavení pásem se pro toto přihlášení nepodařilo načíst.';
+    } finally {
+        if (modesRequest === controller) modesRequest = null;
+    }
+}
+
+password.addEventListener('focus', cancelReaderProbe);
+password.addEventListener('input', cancelReaderProbe);
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (directAttempt || directSession || readerActive() || !connection.open || !password.value) return;
+    cancelReaderProbe();
+    const controller = new AbortController();
+    directAttempt = controller;
+    const value = password.value;
+    password.value = '';
+    form.querySelector('button').disabled = true;
+    hint.textContent = 'Ověřuji MAX6 a přihlašuji…';
+    try {
+        const { loginMax6 } = await import('./max6-direct.mjs?v=29');
+        const session = await loginMax6(value, { signal: controller.signal });
+        if (directAttempt !== controller || !connection.open) {
+            await logout(session);
+            return;
+        }
+        directSession = session;
+        showTransport();
+        render(session.snapshot);
+        readDirectModes(session);
+        timer = setTimeout(poll, 3000);
+    } catch (error) {
+        if (directAttempt !== controller) return;
+        hint.textContent = error.code === 'unavailable'
+            ? 'Spojení s MAX6 se nezdařilo. Ověřte Wi-Fi a povolte mapě přístup k místní síti. Pokud přímé spojení není dostupné, použijte místní čtečku.'
+            : error.code ? error.message : 'Přihlášení v mapě se nepodařilo načíst. Zkuste to znovu.';
+    } finally {
+        if (directAttempt === controller) {
+            directAttempt = null;
+            form.querySelector('button').disabled = false;
+        }
+    }
+});
 
 function hideLogin() {
     removeLogin?.();
@@ -112,6 +199,7 @@ function showLogin() {
         hideLogin();
         pause();
         tracking = true;
+        openSettingsAfterLogin = true;
         stateText.textContent = 'Načítám měření…';
         poll();
     }, busy => {
@@ -164,10 +252,15 @@ function render(snapshot) {
         previousLines = serialized;
     }
     dispatch(snapshot);
+    if (openSettingsAfterLogin && (connected || snapshot.state === 'disconnected') &&
+        connection.open && !element('max6-bands-host').hidden) {
+        openSettingsAfterLogin = false;
+        if (element('max6-bands-editor').hidden) element('max6-bands-toggle').click();
+    }
 }
 
 function visible() {
-    return readerActive() && (connection.open || tracking) && !document.hidden && !signingIn && !settingsBusy;
+    return (readerActive() || directSession) && (connection.open || tracking) && !document.hidden && !signingIn && !settingsBusy;
 }
 
 async function poll() {
@@ -176,6 +269,14 @@ async function poll() {
     request = controller;
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
+        if (directSession) {
+            const snapshot = await directSession.status({ signal: controller.signal });
+            if (request === controller && visible()) {
+                render(snapshot);
+                if (modesNeedRefresh && connection.open) readDirectModes(directSession);
+            }
+            return;
+        }
         const result = usingHotspot() ? await hotspotRpc('status', {}, controller.signal) : await fetch('/api/max6/status', {
             cache: 'no-store', mode: 'same-origin', redirect: 'error', signal: controller.signal,
         });
@@ -185,7 +286,18 @@ async function poll() {
         if (!snapshot || typeof snapshot.state !== 'string') throw new Error('status');
         if (request === controller && visible()) render(snapshot);
     } catch (error) {
-        if (request === controller && visible()) render({ state: 'error', message: usingHotspot()
+        if (request !== controller || !visible()) return;
+        if (directSession && error.code === 'session') {
+            releaseDirectSession();
+            form.hidden = false;
+            hint.textContent = 'Přihlášení k MAX6 vypršelo. Zadejte heslo znovu.';
+        } else if (directSession) {
+            render({ state: 'error', message: 'Spojení s MAX6 bylo přerušeno. Ověřte připojení k Wi-Fi antény.' });
+            modesRequest?.abort();
+            modesRequest = null;
+            modesNeedRefresh = true;
+            element('max6-direct-modes').textContent = 'Čekám na obnovení spojení s anténou.';
+        } else render({ state: 'error', message: usingHotspot()
             ? (error instanceof TypeError || error.name === 'AbortError'
                 ? 'Telefon se nespojil se čtečkou. Připojte se k Wi-Fi počítače a povolte přístup k místní síti.'
                 : error.message) : undefined });
@@ -211,6 +323,7 @@ function close() {
 
 function stopTracking() {
     tracking = false;
+    openSettingsAfterLogin = false;
     pause();
     clearSite();
     hideLogin();
@@ -228,34 +341,38 @@ connection.addEventListener('toggle', () => {
             element('h5-close').click();
             element('max6-connect').focus({ preventScroll: true });
         }
-        if (readerActive()) {
+        if (readerActive() || directSession) {
+            if (directSession) readDirectModes(directSession);
             if (!tracking) stateText.textContent = 'Načítám MAX6…';
             poll();
         } else openPublicPanel();
-    } else if (readerActive()) {
+    } else if (readerActive() || directSession) {
+        cancelReaderProbe();
+        openSettingsAfterLogin = false;
         if (tracking) {
             details.open = false;
             if (!element('max6-bands-editor').hidden) element('max6-bands-toggle').click();
             poll();
         } else stopTracking();
     } else {
-        probe?.abort();
-        probe = null;
+        cancelReaderProbe();
+        cancelDirectAttempt();
+        hint.textContent = 'Připojte se k Wi-Fi s anténou MAX6.';
     }
 });
 element('max6-forget').addEventListener('click', () => {
     forgetHotspot();
+    settingsBusy = false;
     stopTracking();
     showTransport();
     if (connection.open) openPublicPanel();
 });
 element('max6-close').addEventListener('click', close);
-for (const id of ['max6-local-map', 'max6-usb-map']) {
-    element(id).addEventListener('click', event => { event.currentTarget.href = localMapUrl().href; });
-}
-element('max6-retry').addEventListener('click', findReader);
 element('max6-find-reader').addEventListener('click', findReader);
 element('h5-connect').addEventListener('click', () => {
+    cancelReaderProbe();
+    cancelDirectAttempt();
+    releaseDirectSession();
     if (readerActive() && tracking) stopTracking();
     connection.open = false;
 });
@@ -266,7 +383,7 @@ document.addEventListener('keydown', event => {
     }
 });
 window.addEventListener('max6-site', event => {
-    if (!readerActive() || !identity) return;
+    if ((!readerActive() && !directSession) || !identity) return;
     const result = event.detail || {};
     const labels = {
         matched: result.name ? 'BTS · ' + result.name : 'BTS je označená v mapě.',
@@ -290,8 +407,10 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => {
     pause();
-    probe?.abort();
-    probe = null;
+    cancelReaderProbe();
+    cancelDirectAttempt();
+    releaseDirectSession();
+    hint.textContent = 'Připojte se k Wi-Fi s anténou MAX6.';
 });
 window.addEventListener('pageshow', () => { if (visible()) poll(); });
 if (new URLSearchParams(location.search).get('max6') === '1') connection.open = true;
