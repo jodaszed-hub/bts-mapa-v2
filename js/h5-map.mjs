@@ -1,6 +1,7 @@
 import { cellIdentity, cellTechnology } from './bts-search.mjs?v=15';
 import { h5BandSummary, h5CarrierLabel, h5SignalSummary, h5RadioAllowed, h5VisibleCarriers } from './h5-bands.mjs?v=18';
 import { setupH5LockPanel, h5ServingContext } from './h5-lock-panel.mjs?v=12';
+import { createH5DeviceLogin } from './h5-device-login.mjs?v=20';
 import { createH5PasswordManager } from './h5-passwords.mjs?v=18';
 
 function operatorKey(value) {
@@ -73,6 +74,11 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     const form = document.getElementById('h5-login');
     const submit = form.querySelector('button');
     const passwords = createH5PasswordManager();
+    const deviceLogin = createH5DeviceLogin();
+    const rememberDevice = document.getElementById('h5-remember-device');
+    const rememberDeviceOption = document.getElementById('h5-remember-device-option');
+    const unlockDevice = document.getElementById('h5-unlock-device');
+    const forgetDevice = document.getElementById('h5-forget-device');
     const useSaved = document.getElementById('h5-use-saved');
     const useManual = document.getElementById('h5-use-manual');
     const manualFields = document.getElementById('h5-manual-fields');
@@ -94,7 +100,13 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     function passwordControls(session) {
         const available = Boolean(!local && passwords.supported && session?.verified && useSaved);
         const enabled = available && passwords.enabled(session.address);
-        const savedOnly = Boolean(enabled && !session.manual && !passwords.needsPassword(session.address) && useManual && manualFields);
+        const deviceAvailable = Boolean(!local && deviceLogin.supported && session?.verified && unlockDevice);
+        const hasDeviceLogin = deviceAvailable && deviceLogin.has(session.address);
+        const hasSavedAccount = hasDeviceLogin || (enabled && !passwords.needsPassword(session.address));
+        const savedOnly = Boolean(hasSavedAccount && !session.manual && useManual && manualFields);
+        if (rememberDeviceOption) rememberDeviceOption.hidden = !deviceAvailable;
+        if (unlockDevice) unlockDevice.hidden = !hasDeviceLogin;
+        if (forgetDevice) forgetDevice.hidden = !hasDeviceLogin;
         form.dataset.savedAccount = String(savedOnly);
         if (manualFields) manualFields.hidden = savedOnly;
         if (useManual) useManual.hidden = !savedOnly;
@@ -102,7 +114,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             forget.hidden = !available || (enabled && !session.signedIn);
             forget.textContent = enabled ? 'Vypnout správce hesel pro H5' : 'Zapnout správce hesel pro H5';
         }
-        if (useSaved) useSaved.hidden = !enabled;
+        if (useSaved) useSaved.hidden = !enabled || (hasDeviceLogin && savedOnly);
         return enabled;
     }
 
@@ -139,7 +151,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         }
         if (!connected) return;
         const mode = /^(?:SA|NSA)$/.test(snapshot.mode) ? '5G ' + snapshot.mode : snapshot.mode;
-        const caption = ['H5 připojena', mode, current?.passwordSaveFailed && 'Heslo neuloženo'].filter(Boolean).join(' · ');
+        const caption = ['H5 připojena', mode, current?.passwordSaveStatus].filter(Boolean).join(' · ');
         if (compactMode.textContent !== caption) compactMode.textContent = caption;
         if (compactSite.textContent !== siteName) compactSite.textContent = siteName;
     }
@@ -278,7 +290,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     function focusLogin() {
         const { username, password } = form.elements;
         if (form.dataset.savedAccount === 'true') {
-            useSaved.focus({ preventScroll: true });
+            (unlockDevice?.hidden === false ? unlockDevice : useSaved).focus({ preventScroll: true });
             return;
         }
         (username.value.trim() ? password : username).focus({ preventScroll: true });
@@ -411,32 +423,47 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
     async function directSignIn(session, intent) {
         const enabled = passwordControls(session);
         const account = passwords.remembered(session.address);
+        const hasDeviceLogin = unlockDevice?.hidden === false;
         if (!session.formPrepared) {
             if (account) form.elements.username.value = account;
+            if (rememberDevice) rememberDevice.checked = hasDeviceLogin;
             session.formPrepared = true;
         }
-        const fromStore = enabled && (intent === 'saved' || (intent === 'remembered' && !passwords.needsPassword(session.address)));
-        if (intent !== 'typed' && !fromStore) {
+        // If a LAN permission prompt consumed the tap, wait for the explicit unlock button.
+        const fromDevice = hasDeviceLogin && (intent === 'device' ||
+            (intent === 'remembered' && !session.manual && navigator.userActivation?.isActive));
+        const fromStore = enabled && (intent === 'saved' ||
+            (intent === 'remembered' && !hasDeviceLogin && !passwords.needsPassword(session.address)));
+        if (intent !== 'typed' && !fromStore && !fromDevice) {
             display(`Přihlaste se k H5 na ${session.address}.`, [], { signIn: true });
-            if (!passwords.supported) passwordNotice('Prohlížeč může heslo doplnit přímo do formuláře.');
+            if (!passwords.supported && !hasDeviceLogin) passwordNotice('Prohlížeč může heslo doplnit přímo do formuláře.');
             return false;
         }
-        const username = fromStore && account && !session.manual ? account : form.elements.username.value.trim();
+        let username = fromStore && account && !session.manual ? account : form.elements.username.value.trim();
         let password;
         passwordNotice();
-        if (fromStore) {
+        if (fromStore || fromDevice) {
             session.passwordSheet = true;
-            display('Vyberte účet ve správci hesel…');
+            display(fromDevice ? 'Odemkněte přihlášení H5…' : 'Vyberte účet ve správci hesel…');
             try {
-                const entry = await passwords.get(username, session.end.signal);
+                let entry;
+                try {
+                    entry = fromDevice ? await deviceLogin.get(session.address, session.end.signal) :
+                        await passwords.get(username, session.end.signal);
+                } catch (error) {
+                    if (current !== session) return false;
+                    passwordNotice(error.code === 'cancelled' ? 'Odemknutí bylo zrušeno. Zkuste ho znovu.' :
+                        'Uložené přihlášení se nepodařilo odemknout. Zkuste to znovu nebo použijte heslo.');
+                }
                 if (current !== session) return false;
                 if (!entry) {
                     session.manual = true;
                     passwordControls(session);
                     display(`Přihlaste se k H5 na ${session.address}.`, [], { signIn: true });
-                    passwordNotice('Vyberte heslo z nabídky u pole nebo ho zadejte ručně.');
+                    if (!fromDevice) passwordNotice('Vyberte heslo z nabídky u pole nebo ho zadejte ručně.');
                     return false;
                 }
+                username = entry.username;
                 password = entry.password;
                 if (document.hidden && !await waitForForeground(session)) return false;
             } finally {
@@ -447,14 +474,14 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         }
         // Chrome also uses the disappearance of submitted fields as a success
         // signal. Keep them intact until the antenna acknowledges the login.
-        display('Přihlašuji k anténě H5…', [], { signIn: !fromStore });
+        display('Přihlašuji k anténě H5…', [], { signIn: intent === 'typed' });
         try {
             await session.client.login(username, password);
         } catch (error) {
             if (current === session) form.elements.password.value = '';
-            if (current === session && fromStore && error.code === 'auth_failed') {
+            if (current === session && (fromStore || fromDevice) && error.code === 'auth_failed') {
                 session.manual = true;
-                passwords.rejectSaved(session.address);
+                if (fromStore) passwords.rejectSaved(session.address);
                 passwordControls(session);
                 passwordNotice('H5 uložené heslo odmítla. Zadejte aktuální heslo k anténě.');
             }
@@ -463,23 +490,36 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         if (current !== session) return false;
         session.signedIn = true;
         if (document.hidden && !await waitForForeground(session)) return false;
-        if (enabled) {
+        if (intent === 'typed' && rememberDeviceOption?.hidden === false && rememberDevice?.checked) {
             session.passwordSheet = true;
             try {
-                if (fromStore) {
-                    passwords.remember(session.address, username);
-                    session.passwordSaveFailed = false;
-                } else {
-                    const accepted = await passwords.save(session.address, username, password, () => current === session);
-                    session.passwordSaveFailed = !accepted;
-                }
+                await deviceLogin.save(session.address, username, password, session.end.signal);
                 if (current !== session) return false;
-                // Chromium acknowledges store() before the user answers its
-                // save prompt. Only a later successful get proves retrieval.
-                passwordNotice(session.passwordSaveFailed ? 'Přihlášení proběhlo. Správce hesel uložení nepřijal.' : '');
+                session.passwordSaveStatus = 'Heslo uloženo';
+                passwordNotice('Přihlášení je uložené na tomto zařízení.');
+            } catch (error) {
+                if (current !== session) return false;
+                session.passwordSaveStatus = 'Heslo neuloženo';
+                passwordNotice(error.code === 'unsupported' ?
+                    'Správce přístupových klíčů v tomto zařízení nepodporuje šifrované uložení hesla H5.' :
+                    'Připojení funguje. Přihlášení se na tomto zařízení nepodařilo uložit.');
             } finally {
                 session.passwordSheet = false;
             }
+        } else if (enabled && !fromDevice) {
+            session.passwordSheet = true;
+            try {
+                if (fromStore) passwords.remember(session.address, username);
+                const accepted = fromStore || await passwords.save(session.address, username, password, () => current === session);
+                if (current !== session) return false;
+                session.passwordSaveStatus = accepted ? '' : 'Heslo neuloženo';
+                // Chromium acknowledges store() before the user answers its save prompt.
+                passwordNotice(accepted ? '' : 'Přihlášení proběhlo. Správce hesel uložení nepřijal.');
+            } finally {
+                session.passwordSheet = false;
+            }
+        } else if (fromDevice) {
+            session.passwordSaveStatus = '';
         }
         form.elements.password.value = '';
         if (document.hidden && !await waitForForeground(session)) return false;
@@ -705,6 +745,21 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         display('Přihlašuji k anténě H5…', [], { signIn: true });
         update(current, 'typed');
     });
+    unlockDevice?.addEventListener('click', () => {
+        if (current?.verified && !current.busy && !form.hidden) update(current, 'device');
+    });
+    forgetDevice?.addEventListener('click', () => {
+        if (!current?.verified || current.busy) return;
+        if (!deviceLogin.forget(current.address)) {
+            passwordNotice('Přihlášení se nepodařilo smazat.');
+            return;
+        }
+        rememberDevice.checked = false;
+        current.passwordSaveStatus = '';
+        current.manual = true;
+        passwordControls(current);
+        passwordNotice('Šifrované přihlášení H5 bylo smazáno.');
+    });
     useSaved?.addEventListener('click', () => {
         if (current?.verified && !current.busy && !form.hidden) update(current, 'saved');
     });
@@ -722,7 +777,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
             return;
         }
         current.manual = !enable;
-        current.passwordSaveFailed = false;
+        current.passwordSaveStatus = '';
         passwordControls(current);
         passwordNotice(enable ? 'Správce hesel je zapnutý.' : 'Pro tuto adresu je nastavené ruční přihlášení.');
     });

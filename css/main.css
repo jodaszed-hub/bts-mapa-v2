@@ -105,6 +105,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 .tool-launchers { padding-bottom: 9px; border-bottom: 1px solid var(--line); }
 .tool-launchers svg { flex: 0 0 32px; width: 32px; height: 32px; padding: 6px; border-radius: 7px; stroke: var(--accent); stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; fill: none; background: var(--tint); }
 .tool-launchers strong, .tool-launchers small { display: block; }
+.tool-launchers [aria-pressed="false"] .tool-stop, .tool-launchers [aria-pressed="true"] .tool-start { display: none; }
 .tool-launchers small { margin-top: 1px; font-size: 12px; font-weight: 400; color: var(--muted); }
 #map-switcher { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
 .map-btn { position: relative; display: grid; align-content: start; gap: 4px; min-height: 62px; text-align: left; padding: 4px 5px 5px; border: 1px solid var(--line); background: #fff; border-radius: 7px; font-size: 13px; line-height: 1.25; }
@@ -255,10 +256,12 @@ button:focus-visible, input:focus-visible, summary:focus-visible, .maplibregl-ca
 .h5-panel form button { min-height: 34px; padding: 5px 11px; border-radius: 6px; background: var(--accent); color: white; }
 #h5-login button:disabled { opacity: .65; }
 #h5-login button { min-height: 42px; }
-#h5-login #h5-use-saved, #h5-login #h5-use-manual { background: var(--paper); color: var(--accent); border: 1px solid var(--line); }
-#h5-login[data-saved-account=true] #h5-use-saved { background: var(--accent); border-color: var(--accent); color: white; }
+#h5-login :is(#h5-use-saved, #h5-use-manual, #h5-unlock-device) { background: var(--paper); color: var(--accent); border: 1px solid var(--line); }
+#h5-login[data-saved-account=true] :is(#h5-use-saved, #h5-unlock-device) { background: var(--accent); border-color: var(--accent); color: white; }
 #h5-manual-fields { display: contents; }
-#h5-forget { min-height: 36px; padding: 3px 0; color: var(--accent); background: transparent; text-decoration: underline; text-align: left; }
+#h5-remember-device-option { display: flex; align-items: center; align-self: center; gap: 7px; min-height: 34px; font-size: 13px; cursor: pointer; }
+#h5-remember-device { width: auto; margin: 0; }
+#h5-forget, #h5-forget-device { min-height: 36px; padding: 3px 0; color: var(--accent); background: transparent; text-decoration: underline; text-align: left; }
 #h5-password-status { margin: 0; flex-basis: 100%; color: var(--muted); font-size: 13px; }
 #h5-lock-open, #h5-follow { min-height: 36px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--accent); font-weight: 650; font-size: 14px; }
 #h5-lock-open[aria-expanded="true"] { background: var(--tint); border-color: var(--accent); }

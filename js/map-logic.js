@@ -1,6 +1,6 @@
 import { createBtsSearch } from './bts-search.mjs?v=15';
 import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=18';
-import { setupH5Map } from './h5-map.mjs?v=18';
+import { setupH5Map } from './h5-map.mjs?v=20';
 import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=19';
 
 const operators = {
@@ -1390,6 +1390,11 @@ window.addEventListener('load', () => {
     try {
         const tools = document.getElementById('map-tools');
         const toggle = tools.querySelector('summary');
+        tools.addEventListener('click', event => {
+            if (!event.target.closest('.tool-launchers button')) return;
+            tools.open = false;
+            toggle.focus({ preventScroll: true });
+        });
         document.addEventListener('pointerdown', event => {
             if (tools.open && !tools.contains(event.target)) tools.open = false;
         });
