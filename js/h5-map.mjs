@@ -473,7 +473,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
                     await passwords.save(session.address, username, password, () => current === session);
                 if (current !== session) return false;
                 session.showPasswordIssue = !saved;
-                passwordNotice(saved ? 'Při dalším klepnutí na H5 se použije uložený účet.' :
+                passwordNotice(saved ? 'Při dalším klepnutí na H5 si mapa vyžádá účet od správce hesel.' :
                     'Přihlášení proběhlo. Uložení účtu se nepodařilo dokončit ve správci hesel.');
             } finally {
                 session.passwordSheet = false;
@@ -597,8 +597,8 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         }
         current.autoProbe = false;
         if (!form.hidden && !current.busy) {
-            if (fromH5 && form.dataset.savedAccount === 'true' && !form.elements.password.value) {
-                update(current, 'saved');
+            if (fromH5 && form.dataset.savedAccount === 'true') {
+                update(current, 'remembered');
                 return;
             }
             focusLogin();
@@ -681,7 +681,7 @@ export function setupH5Map({ getSites, showSite, onServingChange = () => {} }) {
         focusLogin();
     });
     forget?.addEventListener('click', () => {
-        if (!current?.verified || current.busy && !current.signedIn || current.passwordSheet) return;
+        if (!current?.verified || (current.busy && !current.signedIn) || current.passwordSheet) return;
         passwords.forget(current.address);
         remember.checked = false;
         passwordControls(current);
