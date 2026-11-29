@@ -7,7 +7,7 @@
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/main.css?v=18">
+    <link rel="stylesheet" href="css/main.css?v=19">
     <link rel="stylesheet" href="css/map-previews.css">
     <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
 </head>
@@ -128,7 +128,7 @@
                     <div class="map-actions tool-launchers" role="group" aria-label="Práce s vysílači">
                         <button type="button" id="measure-btn" aria-pressed="false" aria-controls="measure-panel">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 16 13-13 5 5L8 21zM7 12l3 3m1-7 3 3m1-7 3 3"/></svg>
-                            <span><strong>Změřit vzdálenost a směr</strong><small>Mezi dvěma body nebo k vysílači</small></span>
+                            <span><strong>Změřit vzdálenost a směr</strong><small>Tři nejbližší BTS nebo vlastní cíl</small></span>
                         </button>
                         <button type="button" id="nearest-btn" aria-pressed="false" aria-controls="nearest-panel">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="17" r="2"/><circle cx="17" cy="6" r="2"/><circle cx="19" cy="16" r="2"/><path d="m8 15 7-7m-7 9 9-1"/></svg>
@@ -157,7 +157,7 @@
             <section class="nearest-panel" id="nearest-panel" aria-labelledby="nearest-heading" hidden>
                 <div class="nearest-heading"><strong id="nearest-heading">Tři nejbližší BTS</strong><button type="button" id="nearest-close" aria-label="Zavřít nejbližší BTS">×</button></div>
                 <div id="nearest-status" role="status"></div>
-                <ol id="nearest-list"></ol>
+                <ol class="nearest-list" id="nearest-list"></ol>
                 <div class="nearest-actions">
                     <button type="button" id="nearest-aim" hidden>Zamířit na nejbližší BTS</button>
                     <button type="button" id="nearest-choose" hidden>Změnit místo</button>
@@ -180,6 +180,11 @@
                     <div class="measure-actions" id="measure-serving-actions" hidden><button type="button" id="measure-serving-detail">Otevřít připojenou BTS a pásma</button></div>
                     <div class="measure-actions"><button type="button" id="measure-frame" hidden>Ukázat oba body</button><button type="button" id="measure-compass" hidden>Zamířit kompasem</button><button type="button" id="measure-gps">Použít GPS</button><button type="button" id="measure-from">Změnit začátek</button><button type="button" id="measure-to">Změnit cíl</button></div>
                 </div>
+                <details class="measure-nearest" id="measure-nearest" hidden>
+                    <summary>Tři nejbližší BTS</summary>
+                    <div id="measure-nearest-status" role="status"></div>
+                    <ol class="nearest-list" id="measure-nearest-list" aria-label="Vyberte vysílač jako cíl měření"></ol>
+                </details>
                 <div id="measure-aim" hidden><span id="measure-arrow" aria-hidden="true">↑</span><span id="measure-turn"></span></div>
             </section>
             <section id="sector-note" class="sector-notice" aria-label="Schéma sektorů" hidden>
@@ -201,6 +206,6 @@
         </div>
     </footer>
 
-    <script type="module" src="js/map-logic.js?v=18"></script>
+    <script type="module" src="js/map-logic.js?v=19"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 import { createBtsSearch } from './bts-search.mjs?v=15';
 import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=18';
 import { setupH5Map } from './h5-map.mjs?v=18';
-import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=15';
+import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=19';
 
 const operators = {
     o2: { name: 'O2', file: 'bts-data.json', color: '#1963ae', stroke: '#ffffff' },
@@ -126,12 +126,27 @@ let geolocateControl = null;
 let gpsRequested = false;
 let gpsButtonPressed = false;
 let gpsFixPending = false;
+let measurementRequestedGps = false;
 let gpsCoordinates = null;
 let manualCoordinates = null;
 let userLocationMarker = null;
 
 function setStatus(id, message) {
     document.getElementById(id).textContent = message;
+}
+
+function requestMeasurementGps() {
+    if (gpsFixPending || measurementRequestedGps) return true;
+    measurementRequestedGps = geolocateControl.trigger();
+    return measurementRequestedGps;
+}
+
+function cancelMeasurementGpsRequest() {
+    if (!measurementRequestedGps) return;
+    measurementRequestedGps = false;
+    gpsFixPending = false;
+    geolocateControl.trigger();
+    setStatus('position-status', '');
 }
 
 function installGeolocation() {
@@ -142,6 +157,7 @@ function installGeolocation() {
         fitBoundsOptions: { maxZoom: 15 }
     });
     geolocateControl = control;
+    measurementRequestedGps = false;
     gpsRequested = false;
     gpsFixPending = false;
 
@@ -156,6 +172,7 @@ function installGeolocation() {
     control.on('trackuserlocationend', () => {
         // This also fires on map panning. Only a GPS button press ends our fix.
         if (control !== geolocateControl || !gpsButtonPressed) return;
+        measurementRequestedGps = false;
         gpsFixPending = false;
         gpsCoordinates = null;
         if (nearestMode === 'gps') beginNearestPick();
@@ -163,6 +180,7 @@ function installGeolocation() {
     });
     control.on('geolocate', ({ coords }) => {
         if (control !== geolocateControl) return;
+        measurementRequestedGps = false;
         gpsFixPending = false;
         gpsCoordinates = [coords.longitude, coords.latitude];
         measurement?.fixGps(gpsCoordinates);
@@ -176,12 +194,15 @@ function installGeolocation() {
         if (control !== geolocateControl) return;
         gpsFixPending = false;
         const denied = event.code === 1;
-        measurement?.gpsError();
+        if (denied) measurementRequestedGps = false;
+        const handledByMeasurement = measurement?.gpsError(event.code);
         if (!manualCoordinates) gpsCoordinates = null;
         if (nearestMode === 'gps') {
             setStatus('position-status', '');
             beginNearestPick(denied ? 'Přístup k poloze je zamítnutý. Klikněte na místo v mapě.'
                 : 'Polohu se nepodařilo získat. Klikněte na místo v mapě.');
+        } else if (handledByMeasurement || measurement?.targetOrigin) {
+            setStatus('position-status', '');
         } else {
             setStatus('position-status', denied
                 ? 'Přístup k poloze je zamítnutý. Zadejte souřadnice do hledání.'
@@ -224,6 +245,12 @@ function initMap() {
     }
     updateCenter();
     map.on('moveend', updateCenter);
+    map.on('resize', () => {
+        const origin = measurement?.targetOrigin;
+        if (!origin || !framedMeasurementOperator) return;
+        const view = map.getContainer().getBoundingClientRect();
+        if (framedLandscape !== (view.width > view.height)) frameNearestTargets(origin, nearestSites(origin));
+    });
     map.getContainer().addEventListener('click', (event) => {
         if (!event.target.closest('.maplibregl-ctrl-geolocate')) return;
         pauseH5Focus();
@@ -235,12 +262,15 @@ function initMap() {
         setupMapSwitcher();
         setupOperatorSwitcher();
         measurement = setupMeasurement(map, {
-            getPosition: () => manualCoordinates ? { coords: manualCoordinates, gps: false } :
-                gpsCoordinates ? { coords: gpsCoordinates, gps: true } : null,
-            requestGps: () => gpsFixPending || geolocateControl.trigger(),
+            getPosition: () => nearestOrigin() ?? (manualCoordinates ? { coords: manualCoordinates, gps: false } :
+                gpsCoordinates ? { coords: gpsCoordinates, gps: true } : null),
+            onTargetOriginChange: refreshNearest,
+            requestGps: requestMeasurementGps,
+            cancelPendingGps: cancelMeasurementGpsRequest,
             onServingDetail: ({ operator, site }) => showServingSite(operator, site, true, false),
             onStart() {
                 pauseH5Focus();
+                setStatus('position-status', '');
                 setNearestActive(false);
                 if (sectorMode) setSectorMode(false);
                 closeBtsPopup();
@@ -1061,11 +1091,22 @@ function setupSectors() {
 // ====== NEJBLIŽŠÍ BTS ======
 const NEAREST_SOURCE = 'nearest-lines-source';
 const NEAREST_LAYER_LINE = 'nearest-lines-layer';
-const nearestColors = ['#944427', '#267353', '#355b8f'];
+// Stagger ranks and distance labels when sites share a bearing.
+const nearestStyles = [
+    { color: '#944427', rankOffset: [16, -16], fraction: 0.40 },
+    { color: '#267353', rankOffset: [16, 16], fraction: 0.60 },
+    { color: '#355b8f', rankOffset: [-16, -16], fraction: 0.78 }
+];
 const nearestKilometers = new Intl.NumberFormat('cs-CZ', { maximumFractionDigits: 2 });
 let nearestMode = null; // pick, point or gps
 let nearestPoint = null;
-let nearestMarkers = [];
+let nearestOriginMarker = null;
+let nearestLineOrigin = null;
+const nearestMarkers = [];
+
+function formatNearestDistance(distance) {
+    return distance < 1000 ? Math.round(distance) + ' m' : nearestKilometers.format(distance / 1000) + ' km';
+}
 
 function nearestOrigin() {
     const coords = nearestMode === 'gps' ? gpsCoordinates : nearestPoint;
@@ -1075,8 +1116,14 @@ function nearestOrigin() {
 function clearNearestLines() {
     if (map.getLayer(NEAREST_LAYER_LINE)) map.removeLayer(NEAREST_LAYER_LINE);
     if (map.getSource(NEAREST_SOURCE)) map.removeSource(NEAREST_SOURCE);
-    nearestMarkers.forEach(marker => marker.remove());
-    nearestMarkers = [];
+    nearestOriginMarker?.remove();
+    nearestOriginMarker = null;
+    if (nearestLineOrigin) map.off('moveend', layoutNearestDistances);
+    nearestLineOrigin = null;
+    for (const { rank, label } of nearestMarkers.splice(0)) {
+        rank.remove();
+        label.remove();
+    }
 }
 
 function nearestSites(origin) {
@@ -1092,9 +1139,36 @@ function nearestSites(origin) {
     return nearest;
 }
 
-function showNearestLines(origin, nearest) {
+function layoutNearestDistances() {
+    if (!nearestLineOrigin) return;
+    const origin = map.project(nearestLineOrigin);
+    const canvas = map.getCanvas();
+    const occupied = [{ x: origin.x, y: origin.y, w: 24, h: 24 }];
+    nearestMarkers.forEach(({ rank }, index) => {
+        const { x, y } = map.project(rank.getLngLat());
+        const [dx, dy] = nearestStyles[index].rankOffset;
+        occupied.push({ x, y, w: 20, h: 20 }, { x: x + dx, y: y + dy, w: 24, h: 24 });
+    });
+    for (const { label } of nearestMarkers) {
+        const point = map.project(label.getLngLat());
+        const node = label.getElement();
+        const w = node.offsetWidth, h = node.offsetHeight;
+        const dx = w / 2 + 16, dy = h / 2 + 16;
+        const candidates = [[0, 0], [dx, 0], [-dx, 0], [0, -dy], [0, dy],
+            [dx, -dy], [-dx, -dy], [dx, dy], [-dx, dy], [2 * dx, 0], [-2 * dx, 0], [0, -2 * dy], [0, 2 * dy]];
+        const offset = candidates.find(([ox, oy]) => {
+            const x = point.x + ox, y = point.y + oy;
+            return x >= w / 2 && x <= canvas.clientWidth - w / 2 && y >= h / 2 && y <= canvas.clientHeight - h / 2 &&
+                occupied.every(box => Math.abs(x - box.x) >= (w + box.w) / 2 + 2 || Math.abs(y - box.y) >= (h + box.h) / 2 + 2);
+        }) || candidates[0];
+        label.setOffset(offset);
+        occupied.push({ x: point.x + offset[0], y: point.y + offset[1], w, h });
+    }
+}
+
+function showNearestLines(origin, nearest, { showOrigin = true } = {}) {
     const features = nearest.map(({ site }, index) => ({
-        type: 'Feature', properties: { color: nearestColors[index] },
+        type: 'Feature', properties: { color: nearestStyles[index].color },
         geometry: { type: 'LineString', coordinates: [origin, site.coords] }
     }));
     const data = { type: 'FeatureCollection', features };
@@ -1104,53 +1178,70 @@ function showNearestLines(origin, nearest) {
         map.addSource(NEAREST_SOURCE, { type: 'geojson', data });
         map.addLayer({ id: NEAREST_LAYER_LINE, type: 'line', source: NEAREST_SOURCE,
             paint: { 'line-color': ['get', 'color'], 'line-width': 2.5, 'line-dasharray': [4, 3] }
-        }, 'layer-bts-points-bg');
+        }, map.getLayer('layer-bts-points-bg') ? 'layer-bts-points-bg' : undefined);
     }
-    const points = [origin, ...nearest.map(entry => entry.site.coords)];
-    points.forEach((coords, index) => {
+    if (showOrigin) {
+        if (!nearestOriginMarker) {
+            const pin = document.createElement('span');
+            pin.className = 'nearest-origin';
+            pin.setAttribute('aria-hidden', 'true');
+            nearestOriginMarker = new maplibregl.Marker({ element: pin }).setLngLat(origin).addTo(map);
+        } else nearestOriginMarker.setLngLat(origin);
+    } else {
+        nearestOriginMarker?.remove();
+        nearestOriginMarker = null;
+    }
+    nearest.forEach(({ site, distance }, index) => {
+        const { color, rankOffset, fraction } = nearestStyles[index];
+        const labelCoords = origin.map((value, axis) => value + (site.coords[axis] - value) * fraction);
         if (!nearestMarkers[index]) {
-            const node = document.createElement('span');
-            node.className = index ? 'nearest-rank' : 'nearest-origin';
-            node.setAttribute('aria-hidden', 'true');
-            if (index) {
-                node.textContent = String(index);
-                node.style.background = nearestColors[index - 1];
-            }
-            nearestMarkers[index] = new maplibregl.Marker({ element: node, offset: index ? [12, -12] : [0, 0] })
-                .setLngLat(coords).addTo(map);
-        } else nearestMarkers[index].setLngLat(coords);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'nearest-rank';
+            button.textContent = String(index + 1);
+            button.style.background = color;
+            button.addEventListener('click', event => {
+                event.stopPropagation();
+                selectNearestSite(button.dataset.site);
+            });
+            const badge = document.createElement('span');
+            badge.className = 'nearest-distance';
+            badge.style.color = color;
+            badge.setAttribute('aria-hidden', 'true');
+            nearestMarkers[index] = {
+                rank: new maplibregl.Marker({ element: button, offset: rankOffset })
+                    .setLngLat(site.coords).addTo(map),
+                label: new maplibregl.Marker({ element: badge })
+                    .setLngLat(labelCoords).addTo(map)
+            };
+        } else {
+            nearestMarkers[index].rank.setLngLat(site.coords);
+            nearestMarkers[index].label.setLngLat(labelCoords);
+        }
+        const { rank, label } = nearestMarkers[index];
+        const formatted = formatNearestDistance(distance);
+        const button = rank.getElement();
+        button.dataset.site = site.id;
+        button.setAttribute('aria-label', `${index + 1}. ${site.name}, ${formatted}`);
+        label.getElement().textContent = formatted;
     });
-    while (nearestMarkers.length > points.length) nearestMarkers.pop().remove();
+    for (const { rank, label } of nearestMarkers.splice(nearest.length)) {
+        rank.remove();
+        label.remove();
+    }
+    if (!nearestLineOrigin) map.on('moveend', layoutNearestDistances);
+    nearestLineOrigin = origin;
+    layoutNearestDistances();
 }
 
-function refreshNearest() {
-    const panel = document.getElementById('nearest-panel');
-    const list = document.getElementById('nearest-list');
-    const aim = document.getElementById('nearest-aim');
-    if (aim) aim.hidden = true;
-    panel.hidden = !nearestMode;
-    map.getContainer().classList.toggle('nearest-picking', nearestMode === 'pick');
-    const position = nearestMode === 'gps' ? gpsCoordinates : nearestPoint;
-    document.getElementById('nearest-choose').hidden = !nearestMode || nearestMode === 'pick';
-    if (!nearestMode || !position) {
-        clearNearestLines();
-        list.replaceChildren();
-        if (nearestMode) setStatus('nearest-status', nearestMode === 'gps' ? 'Zjišťuji polohu…' : 'Klikněte na místo v mapě nebo použijte svou polohu.');
-        return;
-    }
-    const nearest = nearestSites(position);
-    if (!nearest.length) {
-        clearNearestLines();
-        list.replaceChildren();
-        setStatus('nearest-status', 'Čekám na data vysílačů pro vybranou síť.');
-        return;
-    }
-    showNearestLines(position, nearest);
-    if (aim) {
-        aim.dataset.site = nearest[0].site.id;
-        aim.hidden = false;
-    }
-    setStatus('nearest-status', nearestMode === 'gps' ? 'Vzdálenost od vaší polohy' : 'Vzdálenost od vybraného místa');
+function selectNearestSite(id) {
+    const site = operatorSitesById.get(id);
+    if (!site) return;
+    if (measurement?.targetOrigin) pickMeasurementSite(site);
+    else if (nearestMode) focusBts(site);
+}
+
+function renderNearestList(list, nearest) {
     nearest.forEach(({ site, distance }, index) => {
         let row = list.children[index];
         if (!row) {
@@ -1163,10 +1254,82 @@ function refreshNearest() {
         }
         const button = row.firstElementChild;
         button.dataset.site = site.id;
+        button.title = site.name;
         button.children[0].textContent = site.name;
-        button.children[1].textContent = distance < 1000 ? Math.round(distance) + ' m' : nearestKilometers.format(distance / 1000) + ' km';
+        button.children[1].textContent = formatNearestDistance(distance);
     });
     while (list.children.length > nearest.length) list.lastElementChild.remove();
+}
+
+// Fit once when choosing a new target or switching networks. GPS fixes can then
+// update the distances while the user pans or zooms independently.
+let framedMeasurementOperator = null;
+let framedLandscape = false;
+function frameNearestTargets(origin, nearest) {
+    const bounds = new maplibregl.LngLatBounds(origin, origin);
+    for (const { site } of nearest) bounds.extend(site.coords);
+    const view = map.getContainer().getBoundingClientRect();
+    const panel = document.getElementById('measure-panel').getBoundingClientRect();
+    framedLandscape = view.width > view.height;
+    // A short, wide screen has more usable map beside the panel than above it.
+    const besidePanel = view.height < 410 && view.right - panel.right >= 220;
+    const padding = besidePanel
+        ? { top: 42, right: 76, bottom: 48, left: Math.ceil(panel.right - view.left) + 38 }
+        : { top: 52, right: 64, bottom: Math.min(view.bottom - panel.top + 34, Math.max(24, view.height - 92)), left: 32 };
+    map.fitBounds(bounds, {
+        padding, maxZoom: 17,
+        bearing: map.getBearing(), animate: false
+    });
+}
+
+function refreshNearest() {
+    const origin = measurement?.targetOrigin;
+    const panel = document.getElementById('nearest-panel');
+    const list = document.getElementById('nearest-list');
+    const candidates = document.getElementById('measure-nearest');
+    const candidateList = document.getElementById('measure-nearest-list');
+    const aim = document.getElementById('nearest-aim');
+    if (origin && candidates.hidden) candidates.open = true;
+    candidates.hidden = !origin;
+    panel.hidden = !nearestMode;
+    if (!origin) {
+        framedMeasurementOperator = null;
+        candidateList.replaceChildren();
+    }
+    if (!nearestMode) list.replaceChildren();
+    aim.hidden = true;
+    map.getContainer().classList.toggle('nearest-picking', nearestMode === 'pick');
+    document.getElementById('nearest-choose').hidden = !nearestMode || nearestMode === 'pick';
+    const position = origin || nearestOrigin()?.coords;
+    if (!position) {
+        clearNearestLines();
+        if (nearestMode) {
+            list.replaceChildren();
+            setStatus('nearest-status', nearestMode === 'gps' ? 'Zjišťuji polohu…' : 'Klikněte na místo v mapě nebo použijte svou polohu.');
+        }
+        return;
+    }
+    const nearest = nearestSites(position);
+    const activeList = origin ? candidateList : list;
+    const statusId = origin ? 'measure-nearest-status' : 'nearest-status';
+    renderNearestList(activeList, nearest);
+    if (!nearest.length) {
+        clearNearestLines();
+        setStatus(statusId, 'Čekám na data vysílačů pro vybranou síť.');
+        return;
+    }
+    showNearestLines(position, nearest, { showOrigin: !origin });
+    if (origin) {
+        setStatus(statusId, '');
+        if (framedMeasurementOperator !== currentOperator) {
+            framedMeasurementOperator = currentOperator;
+            frameNearestTargets(position, nearest);
+        }
+    } else {
+        aim.dataset.site = nearest[0].site.id;
+        aim.hidden = false;
+        setStatus(statusId, nearestMode === 'gps' ? 'Vzdálenost od vaší polohy' : 'Vzdálenost od vybraného místa');
+    }
 }
 
 function beginNearestPick(message) {
@@ -1218,10 +1381,9 @@ function setupNearest() {
             beginNearestPick('GPS není k dispozici. Klikněte na místo v mapě.');
         }
     });
-    document.getElementById('nearest-list').addEventListener('click', event => {
-        const site = operatorSitesById.get(event.target.closest('button')?.dataset.site);
-        if (site) focusBts(site);
-    });
+    for (const list of document.querySelectorAll('.nearest-list')) {
+        list.addEventListener('click', event => selectNearestSite(event.target.closest('button[data-site]')?.dataset.site));
+    }
 }
 
 window.addEventListener('load', () => {

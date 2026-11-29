@@ -57,7 +57,7 @@ export function turnGuidance(azimuth, heading) {
     return `Otočte telefon ${delta > 0 ? 'doprava' : 'doleva'} o ${Math.round(Math.abs(delta))}°`;
 }
 
-export function setupMeasurement(map, { getPosition, requestGps, onStart, onServingDetail }) {
+export function setupMeasurement(map, { getPosition, requestGps, cancelPendingGps, onStart, onServingDetail, onTargetOriginChange }) {
     const toggle = document.getElementById('measure-btn');
     const panel = document.getElementById('measure-panel');
     const text = document.getElementById('measure-result');
@@ -71,6 +71,7 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
     const fromButton = document.getElementById('measure-from');
     const toButton = document.getElementById('measure-to');
     let state = null;
+    let targetOrigin = null;
     let h5Connected = false;
     let servingLinks = [];
     let a;
@@ -188,38 +189,43 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
         a = marker(a, state?.from, 'A');
         b = marker(b, state?.to, 'B');
         showTarget();
-        if (!state) {
-            if (map.getSource('measure-line')) {
-                map.removeLayer('measure-line');
-                map.removeSource('measure-line');
-            }
-            return;
+        if (state) {
+            const { from, to, picking } = state;
+            drawLine(from, to);
+            if (picking === 'from') setResult('Klikněte na místo antény (bod A) nebo použijte GPS.', 'Klepněte na místo antény (A)');
+            else if (picking === 'to') setResult('Vyberte blízký vysílač nebo jiné místo v mapě (bod B).', 'Vyberte BTS nebo cíl v mapě (B)');
+            else setResult(formatMeasurement(from, to), formatMeasurement(from, to, true));
+            fromButton.hidden = picking === 'from';
+            toButton.hidden = picking === 'to' || !from;
+            if (fit && from && to) frame(heading ?? map.getBearing());
+        } else if (map.getSource('measure-line')) {
+            map.removeLayer('measure-line');
+            map.removeSource('measure-line');
         }
-        const { from, to, picking } = state;
-        drawLine(from, to);
-        if (picking === 'from') setResult('Klikněte na místo antény (bod A) nebo použijte GPS.', 'Klepněte na místo antény (A)');
-        else if (picking === 'to') setResult('Klikněte na cílový vysílač nebo na jiné místo v mapě (bod B).', 'Klepněte na cíl v mapě (B)');
-        else setResult(formatMeasurement(from, to), formatMeasurement(from, to, true));
-        fromButton.hidden = picking === 'from';
-        toButton.hidden = picking === 'to' || !from;
-        if (fit && from && to) frame(heading ?? map.getBearing());
+        const origin = state?.picking === 'to' ? state.from : null;
+        if (origin?.[0] !== targetOrigin?.[0] || origin?.[1] !== targetOrigin?.[1]) {
+            targetOrigin = origin;
+            onTargetOriginChange?.(origin);
+        }
     }
 
     function start(site, { operator, origin } = {}) {
+        const pos = origin ?? (state?.from ? { coords: state.from, gps: state.gps } : getPosition());
         onStart();
         setOptions(false);
-        const pos = origin ?? (state?.from ? { coords: state.from, gps: state.gps } : getPosition());
         const from = pos?.coords ?? null;
         const to = site?.coords ?? null;
         state = { from, to, name: site?.name ?? '', gps: pos?.gps ?? false,
             station: site && operator ? { operator, id: site.id } : null,
             picking: !from ? 'from' : to ? null : 'to' };
-        render(true);
+        if (!from && !site) useGps();
+        else render(true);
     }
     function pick(point, name = '', station = null) {
         if (!state?.picking) return false;
         setOptions(false);
         if (state.picking === 'from') {
+            cancelPendingGps?.();
             state.from = point;
             state.gps = false;
             state.picking = state.to ? null : 'to';
@@ -241,6 +247,7 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
     }
     function clear() {
         if (!state) return;
+        cancelPendingGps?.();
         state = null;
         frameOnHeading = false;
         if (compassStartedFor && compassOn) mapCompass.click();
@@ -259,25 +266,30 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
         state.picking = 'to';
         render();
     });
-    gps.addEventListener('click', () => {
-        setOptions(false);
+    function useGps(position) {
         state.gps = true;
         state.picking = 'from';
-        const position = getPosition();
         if (position?.gps) fixGps(position.coords);
         else {
             render();
-            setResult('Zjišťuji polohu antény. Bod A můžete také vybrat kliknutím do mapy.', 'Hledám polohu pomocí GPS…');
+            setResult('Zjišťuji polohu. Bod A můžete vybrat i v mapě.', 'Hledám GPS. Bod A můžete vybrat v mapě.');
             if (!requestGps()) gpsError();
         }
+    }
+    gps.addEventListener('click', () => {
+        setOptions(false);
+        useGps(getPosition());
     });
-    function gpsError() {
-        if (!state?.gps) return;
+    function gpsError(code) {
+        if (!state?.gps) return false;
+        // A position watch can deliver another fix after POSITION_UNAVAILABLE or TIMEOUT.
+        if (code === 2 || code === 3) return true;
         state.gps = false;
         if (state.picking === 'from') {
             render();
             setResult('Polohu GPS se nepodařilo získat. Klikněte na místo antény (bod A).', 'GPS nedostupná. Klepněte na místo antény (A).');
         }
+        return true;
     }
     map.on('mousemove', ({ lngLat }) => {
         if (!state?.picking) return;
@@ -335,5 +347,6 @@ export function setupMeasurement(map, { getPosition, requestGps, onStart, onServ
                 }
             }
         },
-        get active() { return !!state; } };
+        get active() { return !!state; },
+        get targetOrigin() { return targetOrigin; } };
 }
