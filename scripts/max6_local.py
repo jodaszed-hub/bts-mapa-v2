@@ -16,7 +16,7 @@ import max6_band_lock as band_lock
 from max6_admin_store import Max6AdminStore
 from max6_commission import BAND_MODES, admin_band_modes, commission
 from max6_console import ConsoleError, SETUP_NOTICE, describe, find_antenna, value
-from max6_session import Max6Error
+from max6_session import Max6Error, SESSION_EXPIRED
 
 BIND = ('127.0.0.1', 8766)
 MAP = '/?max6=1'
@@ -38,6 +38,24 @@ def verified_unit():
     if not unit.pinned_mac or not unit.identify():
         raise Max6Error('Připojenou MAX6 nelze jednoznačně ověřit.')
     return (name, unit.address, unit.pinned_mac), unit
+
+
+def same_unit(identity):
+    actual, unit = verified_unit()
+    if actual != identity or not actual[2] or unit.factory_default is not False:
+        raise Max6Error(CHANGED, 'stale')
+    return unit
+
+
+def renew_session(unit, identity, password):
+    unit.close()
+    fresh = same_unit(identity)
+    try:
+        fresh.login(password)
+    except Max6Error:
+        fresh.close()
+        raise
+    return fresh
 
 
 class LocalMax6:
@@ -106,13 +124,13 @@ class LocalMax6:
                 try:
                     unit.get('device/signal')
                 except Max6Error as err:
-                    if err.code not in ('100003', 'device_changed'):
+                    if err.code == 'device_changed':
+                        unit.close()
+                        raise Max6Error(CHANGED, 'stale') from None
+                    if err.code != '100003' and err.code not in SESSION_EXPIRED:
+                        unit.close()
                         raise
-                    unit.close()
-                    after, unit = verified_unit()
-                    if after != identity:
-                        raise Max6Error(CHANGED, 'stale')
-                    unit.login(password)
+                    unit = renew_session(unit, identity, password)
             self.session = unit
             self.identity = identity
             self.user_password = password
@@ -123,14 +141,12 @@ class LocalMax6:
         if self.session is None or not self.user_password:
             raise band_lock.BandError('needs_credentials')
         try:
-            identity, fresh = verified_unit()
-        except (ConsoleError, Max6Error, OSError):
+            return same_unit(self.identity)
+        except (ConsoleError, Max6Error, OSError) as err:
             self.close()
+            if getattr(err, 'code', None) == 'stale':
+                raise band_lock.BandError('conflict', CHANGED) from None
             raise band_lock.BandError('unavailable') from None
-        if identity != self.identity or not identity[2] or fresh.factory_default is not False:
-            self.close()
-            raise band_lock.BandError('conflict', CHANGED)
-        return fresh
 
     def _check_radio_session(self, *, after_native=False):
         try:
@@ -140,19 +156,19 @@ class LocalMax6:
             if err.code == 'device_changed':
                 self.close()
                 raise band_lock.BandError('conflict', CHANGED) from None
-            if err.code != '100003':
+            if err.code != '100003' and err.code not in SESSION_EXPIRED:
                 raise band_lock.BandError('unavailable') from None
-        if not after_native:
-            self.close()
-            raise band_lock.BandError('needs_credentials')
-        fresh = self._band_peer()
-        self.session.close()
+            if not after_native and err.code == '100003':
+                self.close()
+                raise band_lock.BandError('needs_credentials') from None
         try:
-            fresh.login(self.user_password)
-        except Max6Error:
+            self.session = renew_session(self.session, self.identity, self.user_password)
+            self.session.get('device/signal')
+        except (ConsoleError, Max6Error, OSError) as err:
             self.close()
+            if getattr(err, 'code', None) in ('device_changed', 'stale'):
+                raise band_lock.BandError('conflict', CHANGED) from None
             raise band_lock.BandError('needs_credentials') from None
-        self.session = fresh
 
     def bands(self, form=None):
         with self.lock:
@@ -203,34 +219,45 @@ class LocalMax6:
                 except (ConsoleError, Max6Error, OSError):
                     return {'state': 'unavailable', 'message': 'Připojte MAX6 k tomuto počítači a zkuste to znovu.'}
             try:
-                signal = self.session.get('device/signal')
-                extra = []
-                for path in ('device/information', 'device/seccellinfo', 'device/nbrcellinfo'):
-                    try:
-                        extra.append(self.session.get(path))
-                    except Max6Error as err:
-                        if err.code != '100002':
-                            raise
-                        extra.append(None)
-                mode = value(extra[0], 'workmode', r'[\w /-]{1,24}')
-                raw = value(signal, 'cell_id', r'(?:0x)?[0-9a-f]{1,16}')
-                cell = int(raw, 16) if raw else 0
-                lines = describe(signal, *extra)
-                if self.band_info:
-                    lines.append(self.band_info)
-                has_radio = 0 < cell < 2**36 or 'Připojené frekvence' in lines
-                data = {'state': 'connected' if has_radio else 'disconnected', 'lines': lines}
-                plmn = value(signal, 'plmn', r'\d{5,6}')
-                if plmn:
-                    data['plmn'] = plmn
-                if mode.upper() == 'NR-5GC' and 0 < cell < 2**36:
-                    data['nci'] = str(cell)
-                return data
+                return self._read_status()
             except Max6Error as err:
-                if err.code in ('100003', 'device_changed'):
-                    self.close()
-                    return {'state': 'needs_credentials', 'message': CHANGED}
-                return {'state': 'error', 'message': str(err)}
+                if err.code not in SESSION_EXPIRED:
+                    if err.code in ('100003', 'device_changed'):
+                        self.close()
+                        return {'state': 'needs_credentials', 'message': CHANGED}
+                    return {'state': 'error', 'message': str(err)}
+            # Start the entire read again so measurements from two sessions are never combined.
+            try:
+                self.session = renew_session(self.session, self.identity, self.user_password)
+                return self._read_status()
+            except (ConsoleError, Max6Error, OSError):
+                self.close()
+                return {'state': 'needs_credentials', 'message': CHANGED}
+
+    def _read_status(self):
+        signal = self.session.get('device/signal')
+        extra = []
+        for path in ('device/information', 'device/seccellinfo', 'device/nbrcellinfo'):
+            try:
+                extra.append(self.session.get(path))
+            except Max6Error as err:
+                if err.code != '100002':
+                    raise
+                extra.append(None)
+        mode = value(extra[0], 'workmode', r'[\w /-]{1,24}')
+        raw = value(signal, 'cell_id', r'(?:0x)?[0-9a-f]{1,16}')
+        cell = int(raw, 16) if raw else 0
+        lines = describe(signal, *extra)
+        if self.band_info:
+            lines.append(self.band_info)
+        has_radio = 0 < cell < 2**36 or 'Připojené frekvence' in lines
+        data = {'state': 'connected' if has_radio else 'disconnected', 'lines': lines}
+        plmn = value(signal, 'plmn', r'\d{5,6}')
+        if plmn:
+            data['plmn'] = plmn
+        if mode.upper() == 'NR-5GC' and 0 < cell < 2**36:
+            data['nci'] = str(cell)
+        return data
 
 
 def setup_page(app, message='', *, embedded=False):

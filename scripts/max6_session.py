@@ -27,6 +27,9 @@ class Max6Error(Exception):
         self.code = code
 
 
+SESSION_EXPIRED = frozenset(('125002', '125003'))
+
+
 class _PageTokens(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -58,6 +61,8 @@ def _response(raw):
             '108006': 'Anténa odmítla přihlášení.',
             '108007': 'Anténa dočasně blokuje další pokusy o přihlášení.',
             '115002': 'Anténa vyžaduje nastavení přihlašovacího hesla ve své správě.',
+            '125002': 'Relace správy antény už neplatí.',
+            '125003': 'Ověřovací token relace správy antény už neplatí.',
         }
         raise Max6Error(f"{reasons.get(code, 'Anténa požadavek odmítla.')} (kód {code})", code)
     if root.tag != 'response':
