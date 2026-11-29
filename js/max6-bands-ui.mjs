@@ -1,4 +1,4 @@
-import { desktopReader, usingHotspot, hotspotRpc } from './max6-hotspot.mjs?v=25';
+import { desktopReader, usingHotspot, hotspotRpc } from './max6-hotspot.mjs?v=26';
 const byId = name => document.getElementById('max6-bands-' + name);
 const host = byId('host');
 if (host && (desktopReader || usingHotspot())) {

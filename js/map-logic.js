@@ -23,7 +23,7 @@ let lastH5Reading = null;
 let lastH5ReadAt;
 let lastMax6Reading = null;
 let max6SiteId = null;
-import { desktopReader, usingHotspot } from './max6-hotspot.mjs?v=25';
+import { desktopReader, usingHotspot } from './max6-hotspot.mjs?v=26';
 let paintedServingIds = '';
 let mapDataReady = false;
 let measurement;

@@ -32,7 +32,6 @@ function parse(raw) {
 }
 
 let pairing = null;
-let invalidQr = false;
 function acceptFragment() {
     const hash = location.hash;
     history.replaceState(history.state, '', location.pathname + location.search);
@@ -40,7 +39,6 @@ function acceptFragment() {
         try { sessionStorage.removeItem(store); } catch {}
         const raw = hash.startsWith('#max6pair=') ? hash.slice(10) : '';
         pairing = parse(raw);
-        invalidQr = !pairing;
         if (pairing) { try { sessionStorage.setItem(store, raw); } catch {} }
     }
 }
@@ -59,11 +57,9 @@ window.addEventListener('hashchange', () => {
 export const desktopReader = location.hostname === '127.0.0.1' &&
     Boolean(document.querySelector('meta[name="bts-max6-local"][content="1"]'));
 export const usingHotspot = () => Boolean(pairing);
-export const invalidPairing = () => invalidQr;
-const invalidConnection = 'Spárování se nepodařilo ověřit. Naskenujte nový QR kód z mapy na počítači.';
+const invalidConnection = 'Spojení s čtečkou MAX6 se nepodařilo ověřit. Mapa a GPS jsou dál dostupné.';
 export function forgetHotspot() {
     pairing = null;
-    invalidQr = false;
     try { sessionStorage.removeItem(store); } catch {}
 }
 

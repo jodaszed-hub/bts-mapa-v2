@@ -1,4 +1,4 @@
-import { desktopReader, usingHotspot, invalidPairing, forgetHotspot, hotspotRpc, mountHotspotLogin } from './max6-hotspot.mjs?v=25';
+import { desktopReader, usingHotspot, forgetHotspot, hotspotRpc, mountHotspotLogin } from './max6-hotspot.mjs?v=26';
 import { mountMax6Login } from './max6-login.mjs?v=22';
 
 // This panel also works while the basemap and the station index are loading.
@@ -22,7 +22,6 @@ const handset = navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mobile/i
 function showTransport() {
     element('max6-public').hidden = readerActive();
     element('max6-local').hidden = !readerActive();
-    element('max6-pair-pc').hidden = !desktopReader;
     element('max6-forget').hidden = !usingHotspot();
 }
 showTransport();
@@ -51,9 +50,9 @@ function localMapUrl() {
     return reader;
 }
 
-const pairHint = 'Pro připojení přes Wi-Fi naskenujte telefonem párovací QR kód z mapy na počítači.';
+const unavailablePhone = 'MAX6 se z tohoto telefonu nepodařilo načíst. Mapu a polohu GPS můžete používat dál.';
 
-async function findReader(checkUsb = false) {
+async function findReader() {
     if (readerActive() || !connection.open) return;
     probe?.abort();
     const controller = new AbortController();
@@ -62,18 +61,14 @@ async function findReader(checkUsb = false) {
     const help = element('max6-help');
     const reader = localMapUrl();
     element('max6-local-map').href = reader.href;
-    if (handset) {
-        element('max6-local-map').textContent = 'Místní mapa přes USB';
-        element('max6-retry').textContent = 'Vyhledat USB čtečku';
-    }
+    element('max6-local-map').hidden = handset;
+    element('max6-usb-map').href = reader.href;
+    element('max6-usb-map').hidden = !handset;
+    element('max6-phone-help').hidden = !handset;
+    element('max6-connection-help').open = false;
     help.hidden = true;
-    hint.textContent = invalidPairing() ? 'Neplatný párovací kód. ' + pairHint : handset ? pairHint : 'Hledám místní čtečku MAX6…';
-    if (handset && !checkUsb) {
-        probe = null;
-        help.hidden = false;
-        return;
-    }
-    const timer = setTimeout(() => controller.abort(), 20000);
+    hint.textContent = handset ? 'Připojuji MAX6…' : 'Hledám místní čtečku MAX6…';
+    const timer = setTimeout(() => controller.abort(), handset ? 4000 : 20000);
     try {
         const result = await fetch(new URL('/api/max6/ready', reader), {
             credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
@@ -85,7 +80,7 @@ async function findReader(checkUsb = false) {
         location.assign(localMapUrl().href);
     } catch {
         if (probe !== controller || !connection.open) return;
-        hint.textContent = handset || invalidPairing() ? pairHint : 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
+        hint.textContent = handset ? unavailablePhone : 'Mapa se nespojila s místní čtečkou. Spusťte čtečku na tomto zařízení a povolte mapě přístup k místní síti.';
         help.hidden = false;
     } finally {
         clearTimeout(timer);
@@ -247,10 +242,10 @@ element('max6-forget').addEventListener('click', () => {
     if (connection.open) findReader();
 });
 element('max6-close').addEventListener('click', close);
-element('max6-local-map').addEventListener('click', event => {
-    event.currentTarget.href = localMapUrl().href;
-});
-element('max6-retry').addEventListener('click', () => findReader(true));
+for (const id of ['max6-local-map', 'max6-usb-map']) {
+    element(id).addEventListener('click', event => { event.currentTarget.href = localMapUrl().href; });
+}
+element('max6-retry').addEventListener('click', findReader);
 element('h5-connect').addEventListener('click', () => {
     if (readerActive() && tracking) stopTracking();
     connection.open = false;
