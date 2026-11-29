@@ -17,6 +17,13 @@ function bandNames(lines) {
 const element = id => document.getElementById(id);
 const connection = element('max6-connection');
 const readerActive = () => desktopReader || usingHotspot();
+const androidMap = location.origin === 'https://jodaszed-hub.github.io' &&
+    ['/bts-mapa-v2/', '/bts-mapa-v2/index.html'].includes(location.pathname) &&
+    (navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent));
+const installUrl = 'https://jodaszed-hub.github.io/bts-mapa-v2/?max6=1&android=setup';
+const androidIntent = 'intent://connect/#Intent;scheme=btsmapa;package=cz.btsmapa.reader;S.browser_fallback_url=' +
+    encodeURIComponent(installUrl) + ';end';
+const androidInstall = androidMap && new URLSearchParams(location.search).get('android') === 'setup';
 const handset = navigator.userAgentData?.mobile || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ||
     (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
 function showTransport() {
@@ -67,6 +74,14 @@ async function findReader() {
     element('max6-phone-help').hidden = !handset;
     element('max6-connection-help').open = false;
     help.hidden = true;
+    if (androidMap) {
+        element('max6-android').hidden = false;
+        element('max6-open-app').href = androidIntent;
+        hint.textContent = androidInstall ? 'Při prvním použití nainstalujte čtečku a otevřete ji. Příště ji spustí tlačítko MAX6.' :
+            'Otevírám čtečku MAX6. Při prvním použití ji nainstalujte do telefonu.';
+        probe = null;
+        return;
+    }
     hint.textContent = handset ? 'Připojuji MAX6…' : 'Hledám místní čtečku MAX6…';
     const timer = setTimeout(() => controller.abort(), handset ? 4000 : 20000);
     try {
@@ -240,6 +255,13 @@ element('max6-forget').addEventListener('click', () => {
     stopTracking();
     showTransport();
     if (connection.open) findReader();
+});
+element('max6-connect').addEventListener('click', event => {
+    if (!androidMap || readerActive() || connection.open || !event.isTrusted) return;
+    // Android requires a user gesture to open another app. The web fallback never relaunches on load.
+    event.preventDefault();
+    connection.open = true;
+    location.assign(androidIntent);
 });
 element('max6-close').addEventListener('click', close);
 for (const id of ['max6-local-map', 'max6-usb-map']) {
