@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#f8faf8">
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
-    <script type="module" src="js/max6-panel.mjs?v=24"></script>
-    <script type="module" src="js/max6-bands-ui.mjs?v=22"></script>
+    <script type="module" src="js/max6-panel.mjs?v=25"></script>
+    <script type="module" src="js/max6-bands-ui.mjs?v=25"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
-    <link rel="stylesheet" href="css/main.css?v=22">
+    <link rel="stylesheet" href="css/main.css?v=25">
     <link rel="stylesheet" href="css/map-previews.css">
     <script async src="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.js" integrity="sha384-q3AR0wM1VzQVRuZgwc2pyYPArgjMNrAXLctZcYa7rBd1y1O1UanRgDrlJN913Gt5" crossorigin="anonymous"></script>
 </head>
@@ -57,6 +57,8 @@
                             <p id="max6-state" role="status"></p>
                             <p id="max6-site" hidden></p>
                             <div id="max6-login-host" hidden></div>
+                            <a id="max6-pair-pc" href="http://127.0.0.1:8768/" target="_blank" rel="noopener noreferrer" hidden>Připojit telefon přes Wi-Fi</a>
+                            <button id="max6-forget" type="button" hidden>Odpojit telefon</button>
                             <div id="max6-bands-host" hidden>
                                 <button id="max6-bands-toggle" type="button" aria-expanded="false" aria-controls="max6-bands-editor">Nastavit pásma</button>
                                 <section id="max6-bands-editor" aria-label="Povolená pásma MAX6" hidden>
@@ -259,6 +261,6 @@
         </div>
     </footer>
 
-    <script type="module" src="js/map-logic.js?v=23"></script>
+    <script type="module" src="js/map-logic.js?v=25"></script>
 </body>
 </html>
