@@ -1,6 +1,7 @@
 import { createBtsSearch } from './bts-search.mjs?v=15';
 import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=18';
 import { setupH5Map } from './h5-map.mjs?v=20';
+import { matchMax6Site } from './max6-site.mjs?v=21';
 import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=19';
 
 const operators = {
@@ -20,7 +21,9 @@ let map;
 let servingLinks = [];
 let lastH5Reading = null;
 let lastH5ReadAt;
-let paintedH5Ids = '';
+let lastMax6Reading = null;
+let max6SiteId = null;
+let paintedServingIds = '';
 let mapDataReady = false;
 let measurement;
 const initialParams = new URLSearchParams(location.search);
@@ -44,14 +47,33 @@ function connectionForSite(operator, siteId) {
 
 function paintServingSites() {
     if (!map?.getLayer('h5-serving-bts')) return;
-    const ids = [...new Set(servingLinks.filter(link => link.operator === currentOperator).map(link => link.site.id))];
+    const serving = new Set(servingLinks.filter(link => link.operator === currentOperator).map(link => link.site.id));
+    if (max6SiteId) serving.add(max6SiteId);
+    const ids = [...serving];
     const key = JSON.stringify(ids);
-    if (key === paintedH5Ids) return;
+    if (key === paintedServingIds) return;
     map.setFilter('h5-serving-bts', ids.length
         ? ['in', ['get', 'id'], ['literal', ids]]
         : ['==', ['get', 'id'], '']);
-    paintedH5Ids = key;
+    paintedServingIds = key;
 }
+
+function updateMax6Site() {
+    const match = currentOperator && matchMax6Site(lastMax6Reading, currentOperator, operatorSites);
+    max6SiteId = match?.site?.id ?? null;
+    paintServingSites();
+    if (match) window.dispatchEvent(new CustomEvent('max6-site', {
+        detail: { status: match.status, name: match.site?.name }
+    }));
+}
+
+window.addEventListener('max6-status', ({ detail }) => {
+    // Signal readings change every few seconds; the map only needs a new lookup on a handover.
+    if (lastMax6Reading?.state === detail?.state && lastMax6Reading?.plmn === detail?.plmn &&
+        lastMax6Reading?.nci === detail?.nci) return;
+    lastMax6Reading = detail;
+    updateMax6Site();
+});
 
 const h5Map = setupH5Map({
     getSites: getOperatorSites,
@@ -310,7 +332,7 @@ function initMap() {
             }
             if (nearestSite && !pickMeasurementSite(nearestSite)) {
                 if (!connectionForSite(currentOperator, nearestSite.id)) pauseH5Focus();
-                showBts(nearestSite);
+                showBts(nearestSite, false, nearestSite.id === max6SiteId);
             }
         });
         map.on('click', (event) => {
@@ -534,7 +556,7 @@ function renderSites() {
         });
     }
 
-    paintServingSites();
+    updateMax6Site();
     closeBtsPopup();
     clearSectors();
     refreshNearest();
