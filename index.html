@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f8faf8">
     <title>BTSmapa · Mapa vysílačů</title>
     <script src="js/h5-start.js"></script>
-    <script type="module" src="js/max6-panel.mjs?v=23"></script>
+    <script type="module" src="js/max6-panel.mjs?v=24"></script>
     <script type="module" src="js/max6-bands-ui.mjs?v=22"></script>
     <link href="https://unpkg.com/maplibre-gl@4.1.2/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-m6tadjb5ohv1Fw3GJynIWn5c1scKfW7kxSXuDrhlq1gdXPn7I7UL0sSKDfCUErOb" crossorigin="anonymous">
     <link rel="stylesheet" href="css/main.css?v=22">
@@ -46,6 +46,7 @@
                         </div>
                         <div id="max6-public">
                             <p id="max6-hint" role="status">Hledám místní čtečku MAX6…</p>
+                            <a id="max6-local-map" href="http://127.0.0.1:8766/?max6=1" rel="noreferrer">Otevřít místní mapu</a>
                             <div id="max6-help" hidden>
                                 <button type="button" id="max6-retry">Zkusit znovu</button>
                                 <a href="https://github.com/jodaszed-hub/bts-mapa-v2/blob/main/scripts/MAX6.md" target="_blank" rel="noopener noreferrer">Jak připojit MAX6</a>
