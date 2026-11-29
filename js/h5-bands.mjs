@@ -76,7 +76,7 @@ export function h5BandSummary(snapshot) {
 }
 
 /** A short live readout, without assigning the generic NSA dashboard to a radio. */
-export function h5SignalSummary(snapshot) {
+export function h5SignalSummary(snapshot, { compact = false } = {}) {
     if (snapshot?.state !== 'connected') return '';
     const measured = (value, low, high) => {
         if (typeof value !== 'number' && (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(value.trim()))) return null;
@@ -95,15 +95,17 @@ export function h5SignalSummary(snapshot) {
     }
     const readings = ['lte', 'nr'].filter(radio => radios.has(radio)).map(radio => {
         const { label, rsrp } = radios.get(radio);
-        return [radio === 'lte' ? 'LTE' : '5G', label, 'RSRP', rsrp, 'dBm'].filter(value => value !== '').join(' ');
+        const technology = radio === 'lte' ? 'LTE' : '5G';
+        return compact ? `${technology} ${rsrp} dBm` :
+            [technology, label, 'RSRP', rsrp, 'dBm'].filter(value => value !== '').join(' ');
     });
-    if (readings.length) return readings.join(' · ');
+    if (readings.length) return (compact ? 'RSRP ' : '') + readings.join(' · ');
     // H5's Internet dashboard does not identify the measured radio in NSA.
     for (const [field, label, unit, low, high] of [
         ['rsrp', 'RSRP', 'dBm', -160, 0], ['sinr', 'SINR', 'dB', -50, 100], ['rsrq', 'RSRQ', 'dB', -50, 10]
     ]) {
         const value = measured(snapshot[field], low, high);
-        if (value !== null) return `${label} H5 ${value} ${unit}`;
+        if (value !== null) return compact ? `${label} ${value} ${unit}` : `${label} H5 ${value} ${unit}`;
     }
     return '';
 }

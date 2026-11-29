@@ -1,5 +1,5 @@
 import { cellIdentity, cellTechnology } from './bts-search.mjs?v=15';
-import { h5BandSummary, h5CarrierLabel, h5RadioAllowed, h5VisibleCarriers } from './h5-bands.mjs?v=13';
+import { h5BandSummary, h5CarrierLabel, h5RadioAllowed, h5SignalSummary, h5VisibleCarriers } from './h5-bands.mjs?v=18';
 
 const BAND_NAMES = {
     GSM: '2G',
@@ -45,39 +45,36 @@ function labeledValues(values) {
         .join(' · ');
 }
 
-function createH5Section() {
+function createH5Details() {
     const section = element('section');
-    section.className = 'bts-h5-connection';
-    section.setAttribute('aria-label', 'Spojení H5');
+    section.className = 'bts-h5-diagnostics';
+    section.setAttribute('aria-label', 'Údaje H5');
     section.hidden = true;
-    const heading = element('div');
-    heading.className = 'bts-h5-heading';
-    heading.append(element('h3'), element('time'));
     const carriers = element('details');
     carriers.append(element('summary'), element('ul'));
-    const lockHost = element('div');
-    lockHost.className = 'bts-band-lock-host';
-    section.append(heading, element('dl'), element('p'), carriers, lockHost);
+    section.append(element('time'), element('dl'), element('p'), carriers);
     return section;
 }
 
 /** The caller supplies only the radio technologies matched to this site by full cell ID. */
 export function updateBtsH5Detail(detail, connection) {
-    const section = detail.querySelector('.bts-h5-connection');
+    const live = detail.querySelector('.bts-h5-connection');
+    const section = detail.querySelector('.bts-h5-diagnostics');
     const snapshot = connection?.snapshot;
     const matched = snapshot?.state === 'connected' ? [
         ['lte', 'LTE na této BTS', 'ECI', snapshot.lte?.eci],
         ['nr', '5G na této BTS', 'NCI', snapshot.nr?.nci],
     ].filter(([radio, , , id]) => h5RadioAllowed(snapshot.mode, radio) && connection.radios?.includes(radio) && reported(id)) : [];
+    live.hidden = section.hidden = !matched.length;
     if (!matched.length) {
-        if (!section.hidden) {
-            section.hidden = true;
-            section.querySelector('details').open = false;
-        }
+        section.querySelector('details').open = false;
         return;
     }
     const mode = /^(?:SA|NSA)$/.test(snapshot.mode) ? '5G ' + snapshot.mode : snapshot.mode;
-    section.querySelector('h3').textContent = reported(mode) ? 'Spojení H5 · ' + mode : 'Spojení H5';
+    const bands = h5BandSummary(snapshot);
+    const signalSummary = h5SignalSummary(snapshot, { compact: true });
+    const summary = ['H5', mode, bands, signalSummary].filter(Boolean).join(' · ');
+    if (live.textContent !== summary) live.textContent = summary;
     const time = section.querySelector('time');
     const stamp = new Date(connection.readAt ?? NaN);
     time.hidden = !Number.isFinite(stamp.getTime());
@@ -86,7 +83,7 @@ export function updateBtsH5Detail(detail, connection) {
         time.textContent = 'Odečet ' + stamp.toLocaleTimeString('cs-CZ');
     }
     const rows = [];
-    rows.push(['Pásma spojení', h5BandSummary(snapshot) || 'H5 pásmo neuvedla']);
+    rows.push(['Pásma spojení', bands || 'H5 pásmo neuvedla']);
     const signal = labeledValues([['RSRP', snapshot.rsrp, 'dBm'], ['RSRQ', snapshot.rsrq, 'dB'], ['SINR', snapshot.sinr, 'dB']]);
     if (signal) rows.push(['Signál H5', signal]);
     for (const [radio, label, kind, id] of matched) {
@@ -112,7 +109,6 @@ export function updateBtsH5Detail(detail, connection) {
     if (!items.length) carriers.open = false;
     carriers.querySelector('summary').textContent = `Frekvence hlášených nosných (${items.length})`;
     carriers.querySelector('ul').replaceChildren(...items);
-    section.hidden = false;
 }
 
 function createCellTable(cells, technology) {
@@ -210,54 +206,76 @@ function addShareControls(footer, shareUrl, feedback, fallback) {
     footer.append(copy, open);
 }
 
-export function createBtsDetail(site, { operator, shareUrl, onMeasure, h5Connection } = {}) {
-    const detail = element('section', undefined, {
-        color: '#18352f', background: '#fff',
-        fontSize: '13px', lineHeight: '1.4', textAlign: 'left',
-        width: 'min(380px, calc(100vw - 36px))',
-        maxHeight: 'min(365px, 44vh)', overflowY: 'auto',
-        overscrollBehavior: 'contain'
-    });
+export function createBtsDetail(site, { operator, shareUrl, onMeasure, h5Connection, onToggleBands } = {}) {
+    const detail = element('section');
     detail.className = 'bts-detail';
-    const header = element('header', undefined, {
-        padding: '12px 38px 8px 14px', background: '#fbfcf9'
-    });
-    const title = element('h2', site.name || 'Neznámá BTS', {
-        margin: '2px 0 0', fontSize: '16px', lineHeight: '1.25', overflowWrap: 'anywhere'
-    });
+    const header = element('header');
     const operatorName = operator === 'tmobile' ? 'T-Mobile' : 'O2';
-    header.append(element('span', operatorName, { color: '#36675a', fontWeight: '700' }), title);
+    header.append(element('span', operatorName), element('h2', site.name || 'Neznámá BTS'));
 
-    const feedback = element('div', '', { color: '#344841', paddingInline: '14px' });
+    const live = element('div');
+    live.className = 'bts-h5-connection';
+    live.setAttribute('aria-label', 'Aktuální spojení H5');
+    const actions = element('div');
+    actions.className = 'bts-actions';
+    if (onMeasure) {
+        const measure = element('button', 'Zaměřit');
+        measure.type = 'button';
+        measure.className = 'bts-measure';
+        measure.setAttribute('aria-label', 'Zaměřit vysílač a změřit vzdálenost');
+        measure.addEventListener('click', () => onMeasure(site));
+        actions.append(measure);
+    }
+
+    const more = element('div');
+    more.className = 'bts-more';
+    more.id = 'bts-more-' + site.id;
+    more.hidden = true;
+    const host = element('div');
+    host.className = 'bts-band-lock-host';
+    host.id = 'bts-bands-' + site.id;
+    host.hidden = true;
+
+    const bandsButton = element('button', 'Pásma H5');
+    bandsButton.type = 'button';
+    bandsButton.className = 'bts-lock-toggle';
+    bandsButton.setAttribute('aria-controls', host.id);
+    bandsButton.setAttribute('aria-expanded', 'false');
+    bandsButton.hidden = true;
+    const moreButton = element('button', 'Podrobnosti');
+    moreButton.type = 'button';
+    moreButton.className = 'bts-more-toggle';
+    moreButton.setAttribute('aria-controls', more.id);
+    moreButton.setAttribute('aria-expanded', 'false');
+    actions.append(bandsButton, moreButton);
+
+    function disclose(panel) {
+        const open = panel.hidden;
+        more.hidden = !(panel === more && open);
+        host.hidden = !(panel === host && open);
+        moreButton.setAttribute('aria-expanded', String(!more.hidden));
+        bandsButton.setAttribute('aria-expanded', String(!host.hidden));
+        onToggleBands?.();
+    }
+    moreButton.addEventListener('click', () => disclose(more));
+    bandsButton.addEventListener('click', () => disclose(host));
+
+    const feedback = element('div');
     feedback.setAttribute('role', 'status');
-    const fallback = element('input', undefined, { boxSizing: 'border-box', width: '100%', padding: '6px 10px', font: 'inherit' });
+    const fallback = element('input');
     fallback.readOnly = true;
     fallback.hidden = true;
     fallback.setAttribute('aria-label', 'Text k ručnímu zkopírování');
 
     const [lng, lat] = site.coords;
-    const coordinates = element('div', undefined, {
-        display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'center',
-        justifyContent: 'space-between', padding: '4px 14px 10px', background: '#fbfcf9'
-    });
-    const point = element('div');
-    const coordinateText = `${Math.abs(lat).toFixed(6)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lng).toFixed(6)}° ${lng < 0 ? 'W' : 'E'}`;
-    const position = element('span', coordinateText, { display: 'block', fontVariantNumeric: 'tabular-nums' });
-    point.append(element('span', 'Souřadnice BTS', { fontSize: '12px', color: '#52645d' }), position);
+    const coordinates = element('div');
+    coordinates.className = 'bts-coordinates';
+    const point = element('span', `${Math.abs(lat).toFixed(6)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lng).toFixed(6)}° ${lng < 0 ? 'W' : 'E'}`);
     const coordinateCopy = createCopyButton('Kopírovat', `${lat}, ${lng}`, feedback, fallback);
     coordinateCopy.setAttribute('aria-label', 'Kopírovat souřadnice BTS');
     coordinates.append(point, coordinateCopy);
-    if (onMeasure) {
-        const measure = element('button', 'Směr k vysílači');
-        measure.type = 'button';
-        measure.className = 'bts-measure';
-        measure.addEventListener('click', () => onMeasure(site));
-        coordinates.append(measure);
-    }
 
-    const tables = element('div', undefined, {
-        overflowX: 'auto', fontSize: '12px'
-    });
+    const tables = element('div', undefined, { overflowX: 'auto', fontSize: '12px' });
     tables.tabIndex = 0;
     tables.setAttribute('role', 'region');
     tables.setAttribute('aria-label', 'Přehled buněk BTS');
@@ -266,27 +284,22 @@ export function createBtsDetail(site, { operator, shareUrl, onMeasure, h5Connect
         if (cells.length) tables.append(createCellTable(cells, technology));
     }
     if (!tables.childElementCount) {
-        tables.append(element('p', 'Pro tento bod nejsou dostupné údaje o buňkách.', { margin: '8px' }));
+        tables.append(element('p', 'Údaje o buňkách nejsou k dispozici.', { margin: '8px' }));
     }
+    const cells = element('details');
+    cells.className = 'bts-cells';
+    cells.append(element('summary', `Buňky GSMweb (${site.cells.length})`), tables);
 
-    const cells = element('details', undefined, { borderTop: '1px solid #dbe5dd' });
-    const summary = element('summary', `Buňky stanice (${site.cells.length}) · GSMweb`, {
-        cursor: 'pointer', padding: '10px 14px', fontWeight: '600'
-    });
-    cells.append(summary, tables);
-
-    const footer = element('footer', undefined, {
-        display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
-        gap: '4px 10px', padding: '6px 14px 10px', borderTop: '1px solid #dbe5dd', fontSize: '12px'
-    });
+    const footer = element('footer');
     addShareControls(footer, shareUrl, feedback, fallback);
-    const source = element('a', 'GSMweb.cz', { color: '#52645d' });
+    const source = element('a', 'GSMweb.cz');
     source.setAttribute('aria-label', 'Zdroj údajů GSMweb.cz');
     source.href = 'https://gsmweb.cz/';
     source.target = '_blank';
     source.rel = 'noopener noreferrer';
     footer.append(source);
-    detail.append(header, createH5Section(), coordinates, feedback, fallback, cells, footer);
+    more.append(createH5Details(), coordinates, cells, footer, feedback, fallback);
+    detail.append(header, live, actions, host, more);
     updateBtsH5Detail(detail, h5Connection);
     return detail;
 }

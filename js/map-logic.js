@@ -1,6 +1,6 @@
 import { createBtsSearch } from './bts-search.mjs?v=15';
-import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=15';
-import { setupH5Map } from './h5-map.mjs?v=17';
+import { createBtsDetail, updateBtsH5Detail } from './bts-detail.mjs?v=18';
+import { setupH5Map } from './h5-map.mjs?v=18';
 import { compassHeading, haversineDistance, setupMeasurement } from './measure.mjs?v=15';
 
 const operators = {
@@ -333,11 +333,17 @@ function closeBtsPopup() {
 }
 
 function syncBandLock(detail, connection) {
-    if (!connection) {
+    const button = detail.element.querySelector('.bts-lock-toggle');
+    const host = detail.element.querySelector('.bts-band-lock-host');
+    button.hidden = !connection || document.getElementById('h5-lock-open').hidden;
+    if (button.hidden || (detail.releaseBandLock && !host.firstElementChild)) {
+        host.hidden = true;
+        button.setAttribute('aria-expanded', 'false');
+    }
+    if (host.hidden) {
         detail.releaseBandLock?.();
         detail.releaseBandLock = null;
     } else if (!detail.releaseBandLock) {
-        const host = detail.element.querySelector('.bts-band-lock-host');
         detail.releaseBandLock = h5Map.mountBandLock(host, detail.operator, detail.id);
     }
 }
@@ -363,12 +369,20 @@ function showBts(site, focus = false, openSectorDetail = false) {
     map.setFilter('selected-bts', ['==', ['get', 'id'], site.id]);
     const element = createBtsDetail(site, {
         operator: currentOperator, shareUrl: shareUrl.href,
-        onMeasure: selected => measurement.start(selected, { operator: currentOperator, origin: nearestOrigin() }), h5Connection
+        onMeasure: selected => measurement.start(selected, { operator: currentOperator, origin: nearestOrigin() }),
+        h5Connection,
+        onToggleBands: () => syncBandLock(detail, connectionForSite(detail.operator, detail.id))
     });
     const detail = { element, operator: currentOperator, id: site.id, releaseBandLock: null, wasServing: !!h5Connection };
     popupDetail = detail;
+    // MapLibre chooses a popup anchor when the map moves. Recheck it when an
+    // expanded station card or the loaded band editor changes the card size.
+    const resize = new ResizeObserver(() => {
+        if (popupDetail === detail && !dockedDetail.matches) popup.setLngLat(popup.getLngLat());
+    });
     popup = new maplibregl.Popup({ maxWidth: 'none', className: 'modern-popup' })
         .on('close', () => {
+            resize.disconnect();
             detail.releaseBandLock?.();
             if (popupDetail !== detail) return;
             popupDetail = null;
@@ -377,6 +391,7 @@ function showBts(site, focus = false, openSectorDetail = false) {
         .setLngLat(site.coords)
         .setDOMContent(element)
         .addTo(map);
+    resize.observe(element);
     syncBandLock(detail, h5Connection);
 }
 

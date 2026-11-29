@@ -5,6 +5,7 @@ export function createH5PasswordManager(browser = globalThis) {
     const supported = Boolean(browser.isSecureContext && typeof browser.PasswordCredential === 'function'
         && typeof manager?.get === 'function' && typeof manager?.store === 'function');
     const key = address => 'bts-mapa-v2:h5:account:' + address;
+    const retryKey = address => 'bts-mapa-v2:h5:update-password:' + address;
     const validName = name => typeof name === 'string' && name.length > 0 && name.length <= 128 && name === name.trim();
 
     function remembered(address) {
@@ -16,28 +17,48 @@ export function createH5PasswordManager(browser = globalThis) {
         }
     }
 
+    // A missing entry also covers installations that saved the password in
+    // Chrome before the map recorded a user name. An empty entry is an opt-out.
+    function enabled(address) {
+        if (!supported) return false;
+        try { return browser.localStorage.getItem(key(address)) !== ''; }
+        catch { return true; }
+    }
+
+    function setEnabled(address, useManager) {
+        try {
+            if (useManager) browser.localStorage.removeItem(key(address));
+            else browser.localStorage.setItem(key(address), '');
+            browser.localStorage.removeItem(retryKey(address));
+            return true;
+        } catch { return false; }
+    }
+
+    function needsPassword(address) {
+        try { return browser.localStorage.getItem(retryKey(address)) === '1'; }
+        catch { return false; }
+    }
+
+    function rejectSaved(address) {
+        try { browser.localStorage.setItem(retryKey(address), '1'); }
+        catch { /* The current form still falls back to manual entry. */ }
+    }
+
     function remember(address, username) {
         if (!supported || !validName(username)) return false;
         try {
             browser.localStorage.setItem(key(address), username);
+            browser.localStorage.removeItem(retryKey(address));
             return true;
         } catch {
             return false;
         }
     }
 
-    function forget(address) {
-        try {
-            browser.localStorage.removeItem(key(address));
-        } catch {
-            // Storage is unavailable, so there is no preference we can use.
-        }
-    }
-
-    async function get(username) {
+    async function get(username, signal) {
         if (!supported || !validName(username)) return null;
         try {
-            const entry = await manager.get({ password: true, mediation: 'optional' });
+            const entry = await manager.get({ password: true, mediation: 'optional', ...(signal && { signal }) });
             if (entry?.type !== 'password' || entry.id !== username ||
                 typeof entry.password !== 'string' || !entry.password || entry.password.length > 512) return null;
             return { username: entry.id, password: entry.password };
@@ -51,11 +72,13 @@ export function createH5PasswordManager(browser = globalThis) {
         try {
             const entry = new browser.PasswordCredential({ id: username, password, name: 'Anténa H5 · ' + username });
             await manager.store(entry);
-            return isCurrent() && remember(address, username);
+            if (!isCurrent()) return false;
+            remember(address, username);
+            return true;
         } catch {
             return false;
         }
     }
 
-    return { supported, remembered, remember, forget, get, save };
+    return { supported, enabled, setEnabled, needsPassword, rejectSaved, remembered, remember, get, save };
 }
